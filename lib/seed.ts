@@ -1,5 +1,6 @@
 // Seeds the taxonomy (real reference data) and clearly-labelled DEMO data (is_demo=1).
 import bcrypt from "bcryptjs";
+import type { Exec } from "./db.ts";
 import { SKILL_CATEGORIES, RELATED_SKILLS, INDUSTRIES, OCCUPATIONS } from "./taxonomy.ts";
 import { scoreFor } from "./match-data.ts";
 
@@ -11,46 +12,46 @@ const sqlDate = (d: Date) => `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-
 const ago = (days: number, hours = 0) => sqlDate(new Date(Date.now() - days * 86400000 - hours * 3600000));
 const dayStr = (offset: number) => new Date(Date.now() + offset * 86400000).toISOString().slice(0, 10);
 
-export function ensureAdmin(db: any) {
+export async function ensureAdmin(db: Exec) {
   // Admin is provisioned ONLY here (never via sign-up): from ADMIN_EMAIL/ADMIN_PASSWORD, or — when demo seeding is on — a labelled DEMO admin.
   const demo = process.env.SEED_DEMO !== "false";
   const email = process.env.ADMIN_EMAIL || (demo ? DEMO_ADMIN.email : "");
   const pass = process.env.ADMIN_PASSWORD || (demo ? DEMO_ADMIN.password : "");
   if (!email || !pass) return;
   const isDemo = process.env.ADMIN_EMAIL ? 0 : 1;
-  const u = db.prepare("SELECT id FROM users WHERE email=?").get(email);
-  if (u) { db.prepare("INSERT OR IGNORE INTO user_roles(user_id,role) VALUES (?, 'admin')").run(u.id); return; }
-  const r = db.prepare("INSERT INTO users(email,password_hash,name,email_verified,is_demo) VALUES (?,?,?,1,?)").run(email, bcrypt.hashSync(pass, 10), isDemo ? "Demo Admin" : "Platform Admin", isDemo);
-  db.prepare("INSERT INTO user_roles(user_id,role) VALUES (?, 'admin')").run(Number(r.lastInsertRowid));
+  const u = await db.get("SELECT id FROM users WHERE email=?", email);
+  if (u) { await db.run("INSERT OR IGNORE INTO user_roles(user_id,role) VALUES (?, 'admin')", u.id); return; }
+  const r = await db.run("INSERT INTO users(email,password_hash,name,email_verified,is_demo) VALUES (?,?,?,1,?)", email, bcrypt.hashSync(pass, 10), isDemo ? "Demo Admin" : "Platform Admin", isDemo);
+  await db.run("INSERT INTO user_roles(user_id,role) VALUES (?, 'admin')", Number(r.lastInsertRowid));
 }
 
-export function seedTaxonomy(db: any) {
-  const ins = (sql: string, ...p: any[]) => Number(db.prepare(sql).run(...p).lastInsertRowid);
+export async function seedTaxonomy(db: Exec) {
+  const ins = async (sql: string, ...p: any[]) => Number((await db.run(sql, ...p)).lastInsertRowid);
   const catId = new Map<string, number>();
   for (const c of SKILL_CATEGORIES) {
-    const id = ins("INSERT INTO skill_categories(name,slug,icon) VALUES (?,?,?)", c.name, c.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, ""), c.icon);
+    const id = await ins("INSERT INTO skill_categories(name,slug,icon) VALUES (?,?,?)", c.name, c.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, ""), c.icon);
     catId.set(c.name, id);
   }
   const skillId = new Map<string, number>();
-  const addSkill = (name: string, cat: number | null, aliases: string[] = []) => {
+  const addSkill = async (name: string, cat: number | null, aliases: string[] = []) => {
     const k = name.toLowerCase();
     if (skillId.has(k)) { // same skill listed under several categories (e.g. Photography) — keep first, add aliases
-      for (const a of aliases) db.prepare("INSERT OR IGNORE INTO skill_aliases(skill_id,alias) VALUES (?,?)").run(skillId.get(k), a);
+      for (const a of aliases) await db.run("INSERT OR IGNORE INTO skill_aliases(skill_id,alias) VALUES (?,?)", skillId.get(k), a);
       return skillId.get(k)!;
     }
-    const id = ins("INSERT INTO skills(name,category_id) VALUES (?,?)", name, cat);
+    const id = await ins("INSERT INTO skills(name,category_id) VALUES (?,?)", name, cat);
     skillId.set(k, id);
-    for (const a of aliases) if (!skillId.has(a.toLowerCase())) db.prepare("INSERT OR IGNORE INTO skill_aliases(skill_id,alias) VALUES (?,?)").run(id, a);
+    for (const a of aliases) if (!skillId.has(a.toLowerCase())) await db.run("INSERT OR IGNORE INTO skill_aliases(skill_id,alias) VALUES (?,?)", id, a);
     return id;
   };
   for (const c of SKILL_CATEGORIES) {
-    for (const s of c.skills.split(";")) { const [n, al] = s.split("|"); addSkill(n.trim(), catId.get(c.name)!, al ? al.split("/").map((x) => x.trim()) : []); }
+    for (const s of c.skills.split(";")) { const [n, al] = s.split("|"); await addSkill(n.trim(), catId.get(c.name)!, al ? al.split("/").map((x) => x.trim()) : []); }
   }
   for (const [a, b, st] of RELATED_SKILLS) {
     const ia = skillId.get(a.toLowerCase()), ib = skillId.get(b.toLowerCase());
-    if (ia && ib) { db.prepare("INSERT OR IGNORE INTO skill_related VALUES (?,?,?)").run(ia, ib, st); db.prepare("INSERT OR IGNORE INTO skill_related VALUES (?,?,?)").run(ib, ia, st); }
+    if (ia && ib) { await db.run("INSERT OR IGNORE INTO skill_related VALUES (?,?,?)", ia, ib, st); await db.run("INSERT OR IGNORE INTO skill_related VALUES (?,?,?)", ib, ia, st); }
   }
-  for (const n of INDUSTRIES) ins("INSERT OR IGNORE INTO industries(name) VALUES (?)", n);
+  for (const n of INDUSTRIES) await ins("INSERT OR IGNORE INTO industries(name) VALUES (?)", n);
 
   const occIds = new Map<string, number>();
   for (const line of OCCUPATIONS) {
@@ -61,23 +62,23 @@ export function seedTaxonomy(db: any) {
     const [qual, cert, flags] = rest;
     const cid = catId.get(cat) ?? null;
     const flagStr = flags || "";
-    const id = ins("INSERT INTO occupations(name,category_id,subcategory,industry,qualifications,certifications,degree_required,regulated,employment_types) VALUES (?,?,?,?,?,?,?,?,?)",
+    const id = await ins("INSERT INTO occupations(name,category_id,subcategory,industry,qualifications,certifications,degree_required,regulated,employment_types) VALUES (?,?,?,?,?,?,?,?,?)",
       name, cid, sub, cat, qual || null, cert || null, flagStr.includes("D") ? 1 : 0, flagStr.includes("R") ? 1 : 0, types.replace(/;/g, ","));
     occIds.set(name.toLowerCase(), id);
-    for (const a of (alts || "").split(";").filter(Boolean)) db.prepare("INSERT OR IGNORE INTO occupation_aliases(occupation_id,alias) VALUES (?,?)").run(id, a.trim());
+    for (const a of (alts || "").split(";").filter(Boolean)) await db.run("INSERT OR IGNORE INTO occupation_aliases(occupation_id,alias) VALUES (?,?)", id, a.trim());
     for (const sk of (skills || "").split(";").filter(Boolean)) {
-      const sid = addSkill(sk.trim(), cid, []);
-      db.prepare("INSERT OR IGNORE INTO occupation_skills VALUES (?,?)").run(id, sid);
+      const sid = await addSkill(sk.trim(), cid, []);
+      await db.run("INSERT OR IGNORE INTO occupation_skills VALUES (?,?)", id, sid);
     }
   }
   // related occupations = same subcategory/category neighbours (bounded)
-  const occs = db.prepare("SELECT id,category_id,subcategory FROM occupations").all();
+  const occs = await db.all("SELECT id,category_id,subcategory FROM occupations");
   for (const o of occs) {
     const sib = occs.filter((x: any) => x.id !== o.id && x.category_id === o.category_id && x.subcategory === o.subcategory).slice(0, 4);
     const sib2 = sib.length ? sib : occs.filter((x: any) => x.id !== o.id && x.category_id === o.category_id).slice(0, 3);
-    for (const s of sib2) db.prepare("INSERT OR IGNORE INTO occupation_related VALUES (?,?)").run(o.id, s.id);
+    for (const s of sib2) await db.run("INSERT OR IGNORE INTO occupation_related VALUES (?,?)", o.id, s.id);
   }
-  db.prepare("INSERT OR REPLACE INTO platform_settings VALUES ('match_weights', ?)").run(JSON.stringify({ skills: 35, experience: 20, budget: 15, qualifications: 10, location: 10, availability: 10 }));
+  await db.run("INSERT OR REPLACE INTO platform_settings VALUES ('match_weights', ?)", JSON.stringify({ skills: 35, experience: 20, budget: 15, qualifications: 10, location: 10, availability: 10 }));
 }
 
 type T = { name: string; slug: string; headline: string; city: string; state: string; skills: string; years: number; amount: number; unit: string; avail: string; mode: string; occ: string; about: string; exp: [string, string, number, number][]; edu: [string, string, string, number]; cert?: [string, string, number]; langs: string; types: string; phone: string; portfolio?: [string, string, string][] };
@@ -142,138 +143,138 @@ const JOBS: any[] = [
   ["school", "Preschool Assistant Teacher", "part_time", "Preschool Teacher", "Preschool teaching;Early childhood education", "Childcare;First aid", "", 1, 14000, 20000, "month", 0, "onsite", "New Delhi", "Delhi", 30, 25, 0, "Assist in our Montessori classroom. Patient, cheerful and child-safe training a plus.", "Montessori/NTT diploma preferred"],
 ];
 
-export function seedAll(db: any) {
-  seedTaxonomy(db);
+export async function seedAll(db: Exec) {
+  await seedTaxonomy(db);
   if (process.env.SEED_DEMO === "false") return; // production-style: taxonomy only, no sample people/jobs
   const hash = bcrypt.hashSync(DEMO_PASSWORD, 8);
-  const ins = (sql: string, ...p: any[]) => Number(db.prepare(sql).run(...p).lastInsertRowid);
-  const skillBy = (n: string) => {
+  const ins = async (sql: string, ...p: any[]) => Number((await db.run(sql, ...p)).lastInsertRowid);
+  const skillBy = async (n: string) => {
     const t = n.trim().toLowerCase();
-    const r = db.prepare("SELECT id FROM skills WHERE name=?").get(t) || db.prepare("SELECT skill_id id FROM skill_aliases WHERE alias=?").get(t);
+    const r = await db.get("SELECT id FROM skills WHERE name=?", t) || await db.get("SELECT skill_id id FROM skill_aliases WHERE alias=?", t);
     if (!r) throw new Error("seed skill missing: " + n);
     return r.id as number;
   };
-  const occBy = (n: string) => db.prepare("SELECT id FROM occupations WHERE name=?").get(n)?.id ?? null;
+  const occBy = async (n: string) => (await db.get("SELECT id FROM occupations WHERE name=?", n))?.id ?? null;
 
   const talentIds: Record<string, number> = {};
-  TALENTS.forEach((t, i) => {
+  for (const [i, t] of TALENTS.entries()) {
     const email = `${t.slug}@demo.pickme.app`;
-    const uid = ins("INSERT INTO users(email,password_hash,name,phone,email_verified,is_demo,onboarded_talent,created_at,privacy_show_phone) VALUES (?,?,?,?,1,1,1,?,0)", email, hash, t.name, t.phone, ago(60 - i * 2));
+    const uid = await ins("INSERT INTO users(email,password_hash,name,phone,email_verified,is_demo,onboarded_talent,created_at,privacy_show_phone) VALUES (?,?,?,?,1,1,1,?,0)", email, hash, t.name, t.phone, ago(60 - i * 2));
     talentIds[t.name] = uid;
-    ins("INSERT INTO user_roles(user_id,role) VALUES (?, 'talent')", uid);
-    ins("INSERT INTO job_seeker_profiles(user_id,headline,about,city,state,preferred_locations,years_experience,languages,employment_types,expected_amount,expected_unit,availability,work_mode,occupation_id,profile_views) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-      uid, t.headline, t.about, t.city, t.state, t.city, t.years, t.langs, t.types, t.amount, t.unit, t.avail, t.mode, occBy(t.occ), 8 + ((i * 7) % 40));
-    for (const s of t.skills.split(";")) db.prepare("INSERT OR IGNORE INTO user_skills VALUES (?,?)").run(uid, skillBy(s));
-    for (const [title, employer, a, b] of t.exp) ins("INSERT INTO experience(user_id,title,employer,start_year,end_year) VALUES (?,?,?,?,?)", uid, title, employer, a, b);
-    ins("INSERT INTO education(user_id,qualification,institution,field,year) VALUES (?,?,?,?,?)", uid, t.edu[0], t.edu[1], t.edu[2], t.edu[3]);
-    if (t.cert) ins("INSERT INTO certifications(user_id,name,issuer,year) VALUES (?,?,?,?)", uid, t.cert[0], t.cert[1], t.cert[2]);
-    const pf = ins("INSERT INTO portfolios(user_id) VALUES (?)", uid);
-    for (const [title, desc, accent] of t.portfolio || []) ins("INSERT INTO portfolio_items(portfolio_id,title,description,kind,accent) VALUES (?,?,?,?,?)", pf, title, desc, "project", accent);
-  });
+    await ins("INSERT INTO user_roles(user_id,role) VALUES (?, 'talent')", uid);
+    await ins("INSERT INTO job_seeker_profiles(user_id,headline,about,city,state,preferred_locations,years_experience,languages,employment_types,expected_amount,expected_unit,availability,work_mode,occupation_id,profile_views) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+      uid, t.headline, t.about, t.city, t.state, t.city, t.years, t.langs, t.types, t.amount, t.unit, t.avail, t.mode, await occBy(t.occ), 8 + ((i * 7) % 40));
+    for (const s of t.skills.split(";")) await db.run("INSERT OR IGNORE INTO user_skills VALUES (?,?)", uid, await skillBy(s));
+    for (const [title, employer, a, b] of t.exp) await ins("INSERT INTO experience(user_id,title,employer,start_year,end_year) VALUES (?,?,?,?,?)", uid, title, employer, a, b);
+    await ins("INSERT INTO education(user_id,qualification,institution,field,year) VALUES (?,?,?,?,?)", uid, t.edu[0], t.edu[1], t.edu[2], t.edu[3]);
+    if (t.cert) await ins("INSERT INTO certifications(user_id,name,issuer,year) VALUES (?,?,?,?)", uid, t.cert[0], t.cert[1], t.cert[2]);
+    const pf = await ins("INSERT INTO portfolios(user_id) VALUES (?)", uid);
+    for (const [title, desc, accent] of t.portfolio || []) await ins("INSERT INTO portfolio_items(portfolio_id,title,description,kind,accent) VALUES (?,?,?,?,?)", pf, title, desc, "project", accent);
+  }
 
   const recIds: Record<string, number> = {}, compIds: Record<string, number> = {};
-  RECRUITERS.forEach((r, i) => {
-    const uid = ins("INSERT INTO users(email,password_hash,name,phone,email_verified,is_demo,onboarded_recruiter,created_at) VALUES (?,?,?,?,1,1,1,?)", `${r.slug}@demo.pickme.app`, hash, r.person, `+91 99000 0${String(i).padStart(4, "0")}`, ago(70 - i * 3));
+  for (const [i, r] of RECRUITERS.entries()) {
+    const uid = await ins("INSERT INTO users(email,password_hash,name,phone,email_verified,is_demo,onboarded_recruiter,created_at) VALUES (?,?,?,?,1,1,1,?)", `${r.slug}@demo.pickme.app`, hash, r.person, `+91 99000 0${String(i).padStart(4, "0")}`, ago(70 - i * 3));
     recIds[r.slug] = uid;
-    ins("INSERT INTO user_roles(user_id,role) VALUES (?, 'recruiter')", uid);
-    const cid = ins("INSERT INTO companies(owner_id,name,industry,description,location,website,contact_email,size,is_individual) VALUES (?,?,?,?,?,?,?,?,?)", uid, r.company, r.industry, r.about, `${r.city}, ${r.state}`, r.web || null, `${r.slug}@demo.pickme.app`, r.size, r.individual ? 1 : 0);
+    await ins("INSERT INTO user_roles(user_id,role) VALUES (?, 'recruiter')", uid);
+    const cid = await ins("INSERT INTO companies(owner_id,name,industry,description,location,website,contact_email,size,is_individual) VALUES (?,?,?,?,?,?,?,?,?)", uid, r.company, r.industry, r.about, `${r.city}, ${r.state}`, r.web || null, `${r.slug}@demo.pickme.app`, r.size, r.individual ? 1 : 0);
     compIds[r.slug] = cid;
-    ins("INSERT INTO recruiter_profiles(user_id,company_id,designation) VALUES (?,?,?)", uid, cid, r.designation);
-  });
-  db.prepare("UPDATE companies SET preferred_fields=? WHERE name='Sweet Crumbs Bakery'").run(`o:${occBy('Graphic Designer')},o:${occBy('Photographer')}`);
+    await ins("INSERT INTO recruiter_profiles(user_id,company_id,designation) VALUES (?,?,?)", uid, cid, r.designation);
+  }
+  await db.run("UPDATE companies SET preferred_fields=? WHERE name='Sweet Crumbs Bakery'", `o:${await occBy('Graphic Designer')},o:${await occBy('Photographer')}`);
   // "both" demo user: also a recruiter (individual client)
   const bothId = talentIds["Aarav Kapoor"];
-  ins("INSERT INTO user_roles(user_id,role) VALUES (?, 'recruiter')", bothId);
-  db.prepare("UPDATE users SET onboarded_recruiter=1 WHERE id=?").run(bothId);
-  const bothCompany = ins("INSERT INTO companies(owner_id,name,industry,description,location,contact_email,size,is_individual) VALUES (?,?,?,?,?,?,?,1)", bothId, "Aarav Kapoor (individual client)", "Individual / Household", "Independent client hiring help for side projects.", "Bengaluru, Karnataka", "both@demo.pickme.app", "1");
-  ins("INSERT INTO recruiter_profiles(user_id,company_id,designation) VALUES (?,?,?)", bothId, bothCompany, "Individual client");
+  await ins("INSERT INTO user_roles(user_id,role) VALUES (?, 'recruiter')", bothId);
+  await db.run("UPDATE users SET onboarded_recruiter=1 WHERE id=?", bothId);
+  const bothCompany = await ins("INSERT INTO companies(owner_id,name,industry,description,location,contact_email,size,is_individual) VALUES (?,?,?,?,?,?,?,1)", bothId, "Aarav Kapoor (individual client)", "Individual / Household", "Independent client hiring help for side projects.", "Bengaluru, Karnataka", "both@demo.pickme.app", "1");
+  await ins("INSERT INTO recruiter_profiles(user_id,company_id,designation) VALUES (?,?,?)", bothId, bothCompany, "Individual client");
 
   const jobIds: Record<string, number> = {};
-  JOBS.forEach((j, i) => {
+  for (const [i, j] of JOBS.entries()) {
     const [rs, title, type, occ, req, pref, mand, minExp, bmin, bmax, unit, neg, mode, city, state, joinDays, dlDays, urgent, desc, edu] = j;
-    const jid = ins(`INSERT INTO job_listings(recruiter_id,company_id,title,description,employment_type,industry,category_id,occupation_id,occupation_text,min_experience,education_req,budget_min,budget_max,pay_unit,negotiable,work_mode,city,state,joining_date,deadline,urgent,status,is_demo,created_at,languages)
+    const jid = await ins(`INSERT INTO job_listings(recruiter_id,company_id,title,description,employment_type,industry,category_id,occupation_id,occupation_text,min_experience,education_req,budget_min,budget_max,pay_unit,negotiable,work_mode,city,state,joining_date,deadline,urgent,status,is_demo,created_at,languages)
       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'active',1,?,?)`,
-      recIds[rs], compIds[rs], title, desc, type, RECRUITERS.find((r) => r.slug === rs)!.industry, db.prepare("SELECT category_id c FROM occupations WHERE name=?").get(occ)?.c ?? null, occBy(occ), occ, minExp, edu, bmin, bmax, unit, neg, mode, city, state, dayStr(joinDays), dayStr(dlDays), urgent, ago(i % 9, i * 2), "English");
+      recIds[rs], compIds[rs], title, desc, type, RECRUITERS.find((r) => r.slug === rs)!.industry, (await db.get("SELECT category_id c FROM occupations WHERE name=?", occ))?.c ?? null, await occBy(occ), occ, minExp, edu, bmin, bmax, unit, neg, mode, city, state, dayStr(joinDays), dayStr(dlDays), urgent, ago(i % 9, i * 2), "English");
     jobIds[title] = jid;
-    for (const s of req.split(";")) db.prepare("INSERT OR IGNORE INTO job_required_skills VALUES (?,?,?,?)").run(jid, skillBy(s), "required", mand.split(";").includes(s) ? 1 : 0);
-    for (const s of (pref || "").split(";").filter(Boolean)) db.prepare("INSERT OR IGNORE INTO job_required_skills VALUES (?,?,?,0)").run(jid, skillBy(s), "preferred");
-  });
-  db.prepare("UPDATE job_listings SET deliverables=? WHERE title LIKE 'Logo%'").run('A new logo, a menu card and 10 reusable Instagram post templates in Canva');
+    for (const s of req.split(";")) await db.run("INSERT OR IGNORE INTO job_required_skills VALUES (?,?,?,?)", jid, await skillBy(s), "required", mand.split(";").includes(s) ? 1 : 0);
+    for (const s of (pref || "").split(";").filter(Boolean)) await db.run("INSERT OR IGNORE INTO job_required_skills VALUES (?,?,?,0)", jid, await skillBy(s), "preferred");
+  }
+  await db.run("UPDATE job_listings SET deliverables=? WHERE title LIKE 'Logo%'", 'A new logo, a menu card and 10 reusable Instagram post templates in Canva');
   // second demo job for the "both" user (a Python task)
-  const bothJob = ins(`INSERT INTO job_listings(recruiter_id,company_id,title,description,employment_type,industry,occupation_id,occupation_text,min_experience,budget_min,budget_max,pay_unit,negotiable,work_mode,city,state,joining_date,deadline,status,is_demo,created_at)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'active',1,?)`, bothId, bothCompany, "Translate Hindi product listings to English", "Translate 200 short product descriptions from Hindi to English with consistent tone.", "freelance", "Individual / Household", occBy("Translator"), "Translator", 1, 4000, 7000, "project", 1, "remote", "Bengaluru", "Karnataka", dayStr(5), dayStr(14), ago(1));
-  for (const s of ["Translation", "Hindi", "English"]) db.prepare("INSERT OR IGNORE INTO job_required_skills VALUES (?,?,?,0)").run(bothJob, skillBy(s), "required");
+  const bothJob = await ins(`INSERT INTO job_listings(recruiter_id,company_id,title,description,employment_type,industry,occupation_id,occupation_text,min_experience,budget_min,budget_max,pay_unit,negotiable,work_mode,city,state,joining_date,deadline,status,is_demo,created_at)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'active',1,?)`, bothId, bothCompany, "Translate Hindi product listings to English", "Translate 200 short product descriptions from Hindi to English with consistent tone.", "freelance", "Individual / Household", await occBy("Translator"), "Translator", 1, 4000, 7000, "project", 1, "remote", "Bengaluru", "Karnataka", dayStr(5), dayStr(14), ago(1));
+  for (const s of ["Translation", "Hindi", "English"]) await db.run("INSERT OR IGNORE INTO job_required_skills VALUES (?,?,?,0)", bothJob, await skillBy(s), "required");
 
   // ---- proposals / swipes / matches / conversations ----
   const J = (t: string) => jobIds[t];
-  const proposal = (jobTitle: string, talent: string, status: string, intro: string, amount: number, unit: string, timeline: string, daysAgo: number) => {
+  const proposal = async (jobTitle: string, talent: string, status: string, intro: string, amount: number, unit: string, timeline: string, daysAgo: number) => {
     const jid = J(jobTitle), tid = talentIds[talent];
-    const pid = ins("INSERT INTO proposals(job_id,talent_id,intro,contribution,proposed_amount,proposed_unit,timeline,status,created_at,updated_at,ai_assisted) VALUES (?,?,?,?,?,?,?,?,?,?,0)", jid, tid, intro, "Reliable delivery and clear communication.", amount, unit, timeline, status, ago(daysAgo), ago(daysAgo));
-    const ms = scoreFor(tid, jid);
-    db.prepare("UPDATE proposals SET match_score=? WHERE id=?").run(ms?.overall ?? null, pid);
-    for (const sid of db.prepare("SELECT skill_id FROM job_required_skills WHERE job_id=?").all(jid).map((r: any) => r.skill_id).filter((s: number) => db.prepare("SELECT 1 FROM user_skills WHERE user_id=? AND skill_id=?").get(tid, s))) db.prepare("INSERT OR IGNORE INTO proposal_skills VALUES (?,?)").run(pid, sid);
-    const rec = db.prepare("SELECT recruiter_id FROM job_listings WHERE id=?").get(jid).recruiter_id;
-    ins("INSERT INTO swipe_actions(actor_id,actor_side,job_id,talent_id,action,created_at) VALUES (?,?,?,?,?,?)", tid, "talent", jid, tid, "right", ago(daysAgo));
-    ins("INSERT INTO proposal_events(proposal_id,status,actor_id,created_at) VALUES (?,?,?,?)", pid, "submitted", tid, ago(daysAgo));
-    ins("INSERT INTO notifications(user_id,type,title,body,link,created_at) VALUES (?,?,?,?,?,?)", rec, "proposal", "New proposal received", `${talent} applied to “${jobTitle}”.`, "/recruiter/applications", ago(daysAgo));
+    const pid = await ins("INSERT INTO proposals(job_id,talent_id,intro,contribution,proposed_amount,proposed_unit,timeline,status,created_at,updated_at,ai_assisted) VALUES (?,?,?,?,?,?,?,?,?,?,0)", jid, tid, intro, "Reliable delivery and clear communication.", amount, unit, timeline, status, ago(daysAgo), ago(daysAgo));
+    const ms = await scoreFor(tid, jid);
+    await db.run("UPDATE proposals SET match_score=? WHERE id=?", ms?.overall ?? null, pid);
+    for (const sid of (await db.all("SELECT skill_id FROM job_required_skills WHERE job_id=?", jid)).map((r: any) => r.skill_id as number)) if (await db.get("SELECT 1 FROM user_skills WHERE user_id=? AND skill_id=?", tid, sid)) await db.run("INSERT OR IGNORE INTO proposal_skills VALUES (?,?)", pid, sid);
+    const rec = (await db.get("SELECT recruiter_id FROM job_listings WHERE id=?", jid))!.recruiter_id;
+    await ins("INSERT INTO swipe_actions(actor_id,actor_side,job_id,talent_id,action,created_at) VALUES (?,?,?,?,?,?)", tid, "talent", jid, tid, "right", ago(daysAgo));
+    await ins("INSERT INTO proposal_events(proposal_id,status,actor_id,created_at) VALUES (?,?,?,?)", pid, "submitted", tid, ago(daysAgo));
+    await ins("INSERT INTO notifications(user_id,type,title,body,link,created_at) VALUES (?,?,?,?,?,?)", rec, "proposal", "New proposal received", `${talent} applied to “${jobTitle}”.`, "/recruiter/applications", ago(daysAgo));
     return { pid, jid, tid, rec };
   };
-  const match = (p: { pid: number; jid: number; tid: number; rec: number }, daysAgo: number, msgs: [number, string][]) => {
-    const ms = scoreFor(p.tid, p.jid);
-    ins("INSERT INTO swipe_actions(actor_id,actor_side,job_id,talent_id,action,created_at) VALUES (?,?,?,?,?,?)", p.rec, "recruiter", p.jid, p.tid, "right", ago(daysAgo));
-    ins("INSERT INTO matches(job_id,talent_id,recruiter_id,proposal_id,score,created_at) VALUES (?,?,?,?,?,?)", p.jid, p.tid, p.rec, p.pid, ms?.overall ?? null, ago(daysAgo));
-    db.prepare("UPDATE proposals SET status='mutual_match' WHERE id=?").run(p.pid);
-    ins("INSERT INTO proposal_events(proposal_id,status,actor_id,created_at) VALUES (?,?,?,?)", p.pid, "mutual_match", p.rec, ago(daysAgo));
-    const cid = ins("INSERT INTO conversations(job_id,talent_id,recruiter_id,reason,created_at) VALUES (?,?,?,'match',?)", p.jid, p.tid, p.rec, ago(daysAgo));
-    msgs.forEach(([who, body], i) => ins("INSERT INTO messages(conversation_id,sender_id,body,read_at,created_at) VALUES (?,?,?,?,?)", cid, who === 0 ? p.rec : p.tid, body, i < msgs.length - 1 ? ago(daysAgo) : null, ago(daysAgo, -i)));
-    for (const uid of [p.tid, p.rec]) ins("INSERT INTO notifications(user_id,type,title,body,link,created_at,read) VALUES (?,?,?,?,?,?,?)", uid, "match", "It's a match!", "You matched on “" + db.prepare("SELECT title FROM job_listings WHERE id=?").get(p.jid).title + "”.", `/${uid === p.tid ? "talent" : "recruiter"}/messages`, ago(daysAgo), 0);
+  const match = async (p: { pid: number; jid: number; tid: number; rec: number }, daysAgo: number, msgs: [number, string][]) => {
+    const ms = await scoreFor(p.tid, p.jid);
+    await ins("INSERT INTO swipe_actions(actor_id,actor_side,job_id,talent_id,action,created_at) VALUES (?,?,?,?,?,?)", p.rec, "recruiter", p.jid, p.tid, "right", ago(daysAgo));
+    await ins("INSERT INTO matches(job_id,talent_id,recruiter_id,proposal_id,score,created_at) VALUES (?,?,?,?,?,?)", p.jid, p.tid, p.rec, p.pid, ms?.overall ?? null, ago(daysAgo));
+    await db.run("UPDATE proposals SET status='mutual_match' WHERE id=?", p.pid);
+    await ins("INSERT INTO proposal_events(proposal_id,status,actor_id,created_at) VALUES (?,?,?,?)", p.pid, "mutual_match", p.rec, ago(daysAgo));
+    const cid = await ins("INSERT INTO conversations(job_id,talent_id,recruiter_id,reason,created_at) VALUES (?,?,?,'match',?)", p.jid, p.tid, p.rec, ago(daysAgo));
+    for (const [i, [who, body]] of msgs.entries()) await ins("INSERT INTO messages(conversation_id,sender_id,body,read_at,created_at) VALUES (?,?,?,?,?)", cid, who === 0 ? p.rec : p.tid, body, i < msgs.length - 1 ? ago(daysAgo) : null, ago(daysAgo, -i));
+    for (const uid of [p.tid, p.rec]) await ins("INSERT INTO notifications(user_id,type,title,body,link,created_at,read) VALUES (?,?,?,?,?,?,?)", uid, "match", "It's a match!", "You matched on “" + (await db.get("SELECT title FROM job_listings WHERE id=?", p.jid))!.title + "”.", `/${uid === p.tid ? "talent" : "recruiter"}/messages`, ago(daysAgo), 0);
     return cid;
   };
   // Journey seeds (the bakery job is intentionally left WITHOUT Ananya's proposal so the live demo flow works)
-  const pKarthikBakery = proposal("Logo & Instagram graphics for our bakery", "Karthik Subramanian", "submitted", "I've designed brand kits for fintechs and can adapt a warm, playful identity for your bakery. I can deliver a logo, menu card and Canva templates.", 3000, "project", "5 days", 1);
+  const pKarthikBakery = await proposal("Logo & Instagram graphics for our bakery", "Karthik Subramanian", "submitted", "I've designed brand kits for fintechs and can adapt a warm, playful identity for your bakery. I can deliver a logo, menu card and Canva templates.", 3000, "project", "5 days", 1);
   void pKarthikBakery;
-  const pAnanyaMkt = proposal("Social Media & Performance Marketer", "Ananya Rao", "submitted", "My design background means I can produce high-performing creatives quickly, alongside basic Meta Ads management.", 45000, "month", "Available in 2 weeks", 2);
+  const pAnanyaMkt = await proposal("Social Media & Performance Marketer", "Ananya Rao", "submitted", "My design background means I can produce high-performing creatives quickly, alongside basic Meta Ads management.", 45000, "month", "Available in 2 weeks", 2);
   void pAnanyaMkt;
-  const pSnehaMkt = proposal("Social Media & Performance Marketer", "Sneha Iyer", "shortlisted", "Three years running Meta and Google campaigns for D2C brands with a focus on ROAS.", 48000, "month", "Within 1 month", 3);
-  db.prepare("INSERT OR IGNORE INTO shortlists(recruiter_id,talent_id,job_id,kind) VALUES (?,?,?, 'shortlist')").run(pSnehaMkt.rec, pSnehaMkt.tid, pSnehaMkt.jid);
-  db.prepare("UPDATE proposals SET status='shortlisted' WHERE id=?").run(pSnehaMkt.pid);
-  const pAnanyaUi = proposal("UI/UX Designer (6-month contract)", "Ananya Rao", "under_review", "I can support the visual layer of your product redesign with consistent design-system assets.", 65000, "month", "Immediate", 4);
-  db.prepare("UPDATE proposals SET status='under_review' WHERE id=?").run(pAnanyaUi.pid);
-  const pKarthikUi = proposal("UI/UX Designer (6-month contract)", "Karthik Subramanian", "mutual_match", "Four years designing fintech products in Figma. Happy to share my design system case study.", 75000, "month", "2 weeks", 6);
-  match(pKarthikUi, 5, [[0, "Hi Karthik, great portfolio! Could we do a quick chat on Thursday?"], [1, "Thanks Aditya — Thursday works. Sharing my design system case study shortly."]]);
-  const pRohan = proposal("Full-stack Engineer (Next.js)", "Rohan Mehta", "mutual_match", "I've built Next.js dashboards with Postgres for two startups and enjoy owning features end-to-end.", 95000, "month", "2 weeks", 8);
-  match(pRohan, 7, [[0, "Hi Rohan — we'd love to talk about the full-stack role. Are you free this week?"], [1, "Yes, absolutely. I'm free Wednesday afternoon."], [0, "Perfect. I'll send an invite."]]);
-  const pPriya = proposal("ICU Staff Nurse", "Priya Nair", "interview_requested", "Five years in ICU at Lakeshore Medical Centre. I can share my registration details for verification.", 30000, "month", "2 weeks notice", 5);
-  db.prepare("UPDATE proposals SET status='interview_requested' WHERE id=?").run(pPriya.pid);
-  ins("INSERT INTO interviews(job_id,talent_id,recruiter_id,scheduled_at,mode,note,status) VALUES (?,?,?,?,?,?, 'requested')", pPriya.jid, pPriya.tid, pPriya.rec, dayStr(3) + " 11:00", "in_person", "Please bring original documents.");
-  ins("INSERT INTO conversations(job_id,talent_id,recruiter_id,reason) VALUES (?,?,?,'interview')", pPriya.jid, pPriya.tid, pPriya.rec);
-  ins("INSERT INTO messages(conversation_id,sender_id,body,is_system) VALUES ((SELECT id FROM conversations WHERE job_id=? AND talent_id=?),?,?,1)", pPriya.jid, pPriya.tid, pPriya.rec, "Interview requested for " + dayStr(3) + " 11:00 (in person).");
-  proposal("Electrician for apartment project", "Ramesh Yadav", "submitted", "Eight years of wiring work; own tools; can start immediately.", 900, "day", "Immediate", 1);
-  proposal("Full-time Nanny for toddler", "Sunita Devi", "under_review", "I've looked after infants for seven years and can share references.", 18000, "month", "Immediate", 2);
-  const pDeepak = proposal("Data Analyst (Power BI)", "Deepak Joshi", "hired", "I build Power BI dashboards on SQL warehouses and can start in two weeks.", 70000, "month", "2 weeks", 15);
-  match(pDeepak, 14, [[0, "Congratulations Deepak, we'd like to hire you!"], [1, "Wonderful, thank you! Looking forward to it."]]);
-  db.prepare("UPDATE proposals SET status='hired' WHERE id=?").run(pDeepak.pid);
-  ins("INSERT INTO employment_records(job_id,talent_id,recruiter_id,status,agreed_amount,agreed_unit,start_date,notes) VALUES (?,?,?,'in_progress',70000,'month',?,?)", pDeepak.jid, pDeepak.tid, pDeepak.rec, dayStr(-5), "Demo record: onboarding in progress.");
-  proposal("Event Photographer & Videographer", "Manoj Kumar", "submitted", "Two-person crew, 4K video and same-week delivery of edited highlights.", 14000, "project", "Immediate", 3);
-  proposal("Elderly Caregiver (live-out)", "Anita Das", "submitted", "Ten years caring for seniors; gentle, punctual and good with medication routines.", 16000, "month", "Immediate", 2);
+  const pSnehaMkt = await proposal("Social Media & Performance Marketer", "Sneha Iyer", "shortlisted", "Three years running Meta and Google campaigns for D2C brands with a focus on ROAS.", 48000, "month", "Within 1 month", 3);
+  await db.run("INSERT OR IGNORE INTO shortlists(recruiter_id,talent_id,job_id,kind) VALUES (?,?,?, 'shortlist')", pSnehaMkt.rec, pSnehaMkt.tid, pSnehaMkt.jid);
+  await db.run("UPDATE proposals SET status='shortlisted' WHERE id=?", pSnehaMkt.pid);
+  const pAnanyaUi = await proposal("UI/UX Designer (6-month contract)", "Ananya Rao", "under_review", "I can support the visual layer of your product redesign with consistent design-system assets.", 65000, "month", "Immediate", 4);
+  await db.run("UPDATE proposals SET status='under_review' WHERE id=?", pAnanyaUi.pid);
+  const pKarthikUi = await proposal("UI/UX Designer (6-month contract)", "Karthik Subramanian", "mutual_match", "Four years designing fintech products in Figma. Happy to share my design system case study.", 75000, "month", "2 weeks", 6);
+  await match(pKarthikUi, 5, [[0, "Hi Karthik, great portfolio! Could we do a quick chat on Thursday?"], [1, "Thanks Aditya — Thursday works. Sharing my design system case study shortly."]]);
+  const pRohan = await proposal("Full-stack Engineer (Next.js)", "Rohan Mehta", "mutual_match", "I've built Next.js dashboards with Postgres for two startups and enjoy owning features end-to-end.", 95000, "month", "2 weeks", 8);
+  await match(pRohan, 7, [[0, "Hi Rohan — we'd love to talk about the full-stack role. Are you free this week?"], [1, "Yes, absolutely. I'm free Wednesday afternoon."], [0, "Perfect. I'll send an invite."]]);
+  const pPriya = await proposal("ICU Staff Nurse", "Priya Nair", "interview_requested", "Five years in ICU at Lakeshore Medical Centre. I can share my registration details for verification.", 30000, "month", "2 weeks notice", 5);
+  await db.run("UPDATE proposals SET status='interview_requested' WHERE id=?", pPriya.pid);
+  await ins("INSERT INTO interviews(job_id,talent_id,recruiter_id,scheduled_at,mode,note,status) VALUES (?,?,?,?,?,?, 'requested')", pPriya.jid, pPriya.tid, pPriya.rec, dayStr(3) + " 11:00", "in_person", "Please bring original documents.");
+  await ins("INSERT INTO conversations(job_id,talent_id,recruiter_id,reason) VALUES (?,?,?,'interview')", pPriya.jid, pPriya.tid, pPriya.rec);
+  await ins("INSERT INTO messages(conversation_id,sender_id,body,is_system) VALUES ((SELECT id FROM conversations WHERE job_id=? AND talent_id=?),?,?,1)", pPriya.jid, pPriya.tid, pPriya.rec, "Interview requested for " + dayStr(3) + " 11:00 (in person).");
+  await proposal("Electrician for apartment project", "Ramesh Yadav", "submitted", "Eight years of wiring work; own tools; can start immediately.", 900, "day", "Immediate", 1);
+  await proposal("Full-time Nanny for toddler", "Sunita Devi", "under_review", "I've looked after infants for seven years and can share references.", 18000, "month", "Immediate", 2);
+  const pDeepak = await proposal("Data Analyst (Power BI)", "Deepak Joshi", "hired", "I build Power BI dashboards on SQL warehouses and can start in two weeks.", 70000, "month", "2 weeks", 15);
+  await match(pDeepak, 14, [[0, "Congratulations Deepak, we'd like to hire you!"], [1, "Wonderful, thank you! Looking forward to it."]]);
+  await db.run("UPDATE proposals SET status='hired' WHERE id=?", pDeepak.pid);
+  await ins("INSERT INTO employment_records(job_id,talent_id,recruiter_id,status,agreed_amount,agreed_unit,start_date,notes) VALUES (?,?,?,'in_progress',70000,'month',?,?)", pDeepak.jid, pDeepak.tid, pDeepak.rec, dayStr(-5), "Demo record: onboarding in progress.");
+  await proposal("Event Photographer & Videographer", "Manoj Kumar", "submitted", "Two-person crew, 4K video and same-week delivery of edited highlights.", 14000, "project", "Immediate", 3);
+  await proposal("Elderly Caregiver (live-out)", "Anita Das", "submitted", "Ten years caring for seniors; gentle, punctual and good with medication routines.", 16000, "month", "Immediate", 2);
 
   // swipes + saved + notifications for the demo talent
   const ananya = talentIds["Ananya Rao"];
-  db.prepare("INSERT OR IGNORE INTO saved_jobs(user_id,job_id) VALUES (?,?)").run(ananya, J("Social Media & Performance Marketer"));
-  ins("INSERT INTO swipe_actions(actor_id,actor_side,job_id,talent_id,action,created_at) VALUES (?,?,?,?,?,?)", ananya, "talent", J("Primary Mathematics Teacher"), ananya, "left", ago(3));
-  ins("INSERT INTO notifications(user_id,type,title,body,link,created_at) VALUES (?,?,?,?,?,?)", ananya, "recommendation", "New opportunity selected for you", "“Logo & Instagram graphics for our bakery” is a strong match.", "/talent/discover", ago(0, 3));
-  ins("INSERT INTO notifications(user_id,type,title,body,link,created_at) VALUES (?,?,?,?,?,?)", ananya, "status", "Your proposal is under review", "TechNest Solutions is reviewing your proposal.", "/talent/applications", ago(1));
+  await db.run("INSERT OR IGNORE INTO saved_jobs(user_id,job_id) VALUES (?,?)", ananya, J("Social Media & Performance Marketer"));
+  await ins("INSERT INTO swipe_actions(actor_id,actor_side,job_id,talent_id,action,created_at) VALUES (?,?,?,?,?,?)", ananya, "talent", J("Primary Mathematics Teacher"), ananya, "left", ago(3));
+  await ins("INSERT INTO notifications(user_id,type,title,body,link,created_at) VALUES (?,?,?,?,?,?)", ananya, "recommendation", "New opportunity selected for you", "“Logo & Instagram graphics for our bakery” is a strong match.", "/talent/discover", ago(0, 3));
+  await ins("INSERT INTO notifications(user_id,type,title,body,link,created_at) VALUES (?,?,?,?,?,?)", ananya, "status", "Your proposal is under review", "TechNest Solutions is reviewing your proposal.", "/talent/applications", ago(1));
   const meenakshi = recIds["recruiter"];
-  ins("INSERT INTO notifications(user_id,type,title,body,link,created_at) VALUES (?,?,?,?,?,?)", meenakshi, "proposal", "New proposal received", "Karthik Subramanian applied to “Logo & Instagram graphics for our bakery”.", "/recruiter/applications", ago(1));
-  ins("INSERT INTO notifications(user_id,type,title,body,link,created_at) VALUES (?,?,?,?,?,?)", meenakshi, "recommendation", "AI found candidates for your job", "Ananya Rao is a top pick for your design project.", "/recruiter/discover", ago(0, 2));
+  await ins("INSERT INTO notifications(user_id,type,title,body,link,created_at) VALUES (?,?,?,?,?,?)", meenakshi, "proposal", "New proposal received", "Karthik Subramanian applied to “Logo & Instagram graphics for our bakery”.", "/recruiter/applications", ago(1));
+  await ins("INSERT INTO notifications(user_id,type,title,body,link,created_at) VALUES (?,?,?,?,?,?)", meenakshi, "recommendation", "AI found candidates for your job", "Ananya Rao is a top pick for your design project.", "/recruiter/discover", ago(0, 2));
   // verification demo
-  ins("INSERT INTO verification_requests(user_id,kind,detail,status) VALUES (?,?,?,'pending')", talentIds["Priya Nair"], "Nursing licence", "Kerala Nursing Council registration (sample number — demo data)");
-  ins("INSERT INTO verification_requests(user_id,kind,detail,status) VALUES (?,?,?,'pending')", recIds["hospital"], "Business registration", "Hospital registration certificate (demo data)");
-  ins("INSERT INTO reports(reporter_id,target_type,target_id,reason,details) VALUES (?,?,?,?,?)", talentIds["Neha Gupta"], "job", J("Delivery Rider – Room Service & Catering"), "Misleading pay", "Demo report: pay range unclear.");
+  await ins("INSERT INTO verification_requests(user_id,kind,detail,status) VALUES (?,?,?,'pending')", talentIds["Priya Nair"], "Nursing licence", "Kerala Nursing Council registration (sample number — demo data)");
+  await ins("INSERT INTO verification_requests(user_id,kind,detail,status) VALUES (?,?,?,'pending')", recIds["hospital"], "Business registration", "Hospital registration certificate (demo data)");
+  await ins("INSERT INTO reports(reporter_id,target_type,target_id,reason,details) VALUES (?,?,?,?,?)", talentIds["Neha Gupta"], "job", J("Delivery Rider – Room Service & Catering"), "Misleading pay", "Demo report: pay range unclear.");
   // pending custom skill suggestion
-  ins("INSERT INTO skills(name,category_id,status,suggested_by,active) VALUES ('Bamboo Craft', (SELECT id FROM skill_categories WHERE name='Emerging & Other'), 'pending', ?, 1)", ananya);
+  await ins("INSERT INTO skills(name,category_id,status,suggested_by,active) VALUES ('Bamboo Craft', (SELECT id FROM skill_categories WHERE name='Emerging & Other'), 'pending', ?, 1)", ananya);
   // recommendation feedback sample + activity (seeded, labelled in UI)
   const rf = [[ananya, J("Logo & Instagram graphics for our bakery"), ananya, 1, "talent"], [meenakshi, J("Logo & Instagram graphics for our bakery"), ananya, 1, "recruiter"], [talentIds["Rohan Mehta"], J("Full-stack Engineer (Next.js)"), talentIds["Rohan Mehta"], 1, "talent"], [talentIds["Neha Gupta"], J("Delivery Rider – Room Service & Catering"), talentIds["Neha Gupta"], 0, "talent"]];
-  for (const [u, j, t, r, s] of rf) db.prepare("INSERT OR IGNORE INTO recommendation_feedback(user_id,job_id,talent_id,relevant,side) VALUES (?,?,?,?,?)").run(u, j, t, r, s);
-  for (let d = 0; d < 30; d++) { const n = 1 + ((d * 5) % 4); for (let k = 0; k < n; k++) ins("INSERT INTO activity_log(user_id,kind,created_at) VALUES (NULL,?,?)", ["swipe", "view", "proposal", "message"][(d + k) % 4], ago(d, k)); }
+  for (const [u, j, t, r, s] of rf) await db.run("INSERT OR IGNORE INTO recommendation_feedback(user_id,job_id,talent_id,relevant,side) VALUES (?,?,?,?,?)", u, j, t, r, s);
+  for (let d = 0; d < 30; d++) { const n = 1 + ((d * 5) % 4); for (let k = 0; k < n; k++) await ins("INSERT INTO activity_log(user_id,kind,created_at) VALUES (NULL,?,?)", ["swipe", "view", "proposal", "message"][(d + k) % 4], ago(d, k)); }
 }

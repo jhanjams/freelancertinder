@@ -6,8 +6,8 @@
     "dev": "next dev -p 3000",
     "build": "next build",
     "start": "next start -p 3000",
-    "seed": "node --experimental-strip-types scripts/seed.ts",
-    "reset-db": "rm -f data/pickme.db data/pickme.db-* && node --experimental-strip-types scripts/seed.ts",
+    "seed": "node --env-file-if-exists=.env.local --experimental-strip-types scripts/seed.ts",
+    "reset-db": "node --env-file-if-exists=.env.local --experimental-strip-types scripts/seed.ts --reset",
     "test": "node --experimental-strip-types scripts/e2e.ts"
   },
   "dependencies": {
@@ -16,6 +16,7 @@
     "framer-motion": "^11.11.0",
     "lucide-react": "^0.460.0",
     "next": "^15.1.0",
+    "pg": "^8.23.1",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "zod": "^3.23.8"
@@ -23,6 +24,7 @@
   "devDependencies": {
     "@types/bcryptjs": "^2.4.6",
     "@types/node": "^22.0.0",
+    "@types/pg": "^8.23.1",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
     "autoprefixer": "^10.4.20",

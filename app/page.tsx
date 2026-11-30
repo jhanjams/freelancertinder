@@ -12,8 +12,8 @@ const CATEGORY_ICON = "🛠️";
 export default async function Home() {
   const user = await getUser();
   const dash = user ? (user.isAdmin ? "/admin" : user.isTalent ? "/talent" : "/recruiter") : null;
-  const cats = q.all("SELECT c.name, c.id, (SELECT COUNT(*) FROM job_listings j WHERE j.category_id=c.id AND j.status='active') jobs, (SELECT COUNT(*) FROM occupations o WHERE o.category_id=c.id) occupations FROM skill_categories c WHERE c.active=1 ORDER BY jobs DESC, occupations DESC LIMIT 12");
-  const stats = { occ: q.get("SELECT COUNT(*) c FROM occupations")!.c, skills: q.get("SELECT COUNT(*) c FROM skills WHERE status='approved'")!.c, jobs: q.get("SELECT COUNT(*) c FROM job_listings WHERE status='active'")!.c };
+  const cats = await q.all("SELECT c.name, c.id, (SELECT COUNT(*) FROM job_listings j WHERE j.category_id=c.id AND j.status='active') jobs, (SELECT COUNT(*) FROM occupations o WHERE o.category_id=c.id) occupations FROM skill_categories c WHERE c.active=1 ORDER BY jobs DESC, occupations DESC LIMIT 12");
+  const stats = { occ: (await q.get("SELECT COUNT(*) c FROM occupations"))!.c, skills: (await q.get("SELECT COUNT(*) c FROM skills WHERE status='approved'"))!.c, jobs: (await q.get("SELECT COUNT(*) c FROM job_listings WHERE status='active'"))!.c };
   const nav = [["How it works", "#how"], ["For job seekers", "#seekers"], ["For recruiters", "#recruiters"], ["AI matching", "#ai"], ["Categories", "#categories"]];
   return (
     <div>

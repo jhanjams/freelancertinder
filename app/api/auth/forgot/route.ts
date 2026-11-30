@@ -7,12 +7,12 @@ import { rateLimit } from "@/lib/auth";
 // No email provider in local mode: the reset link is returned (demo mode) and logged. In production, wire an email sender here.
 export const POST = route(async (req) => {
   const d = z.object({ email: z.string().trim().toLowerCase().email("Enter a valid email") }).parse(await body(req));
-  rateLimit("forgot:" + d.email, 5);
-  const u = q.get("SELECT id FROM users WHERE email=?", d.email);
+  await rateLimit("forgot:" + d.email, 5);
+  const u = await q.get("SELECT id FROM users WHERE email=?", d.email);
   let link: string | undefined;
   if (u) {
     const token = randomBytes(24).toString("hex");
-    q.run("INSERT INTO password_resets(token,user_id,expires_at) VALUES (?,?,datetime('now','+1 hour'))", token, u.id);
+    await q.run("INSERT INTO password_resets(token,user_id,expires_at) VALUES (?,?,datetime('now','+1 hour'))", token, u.id);
     link = `/reset-password?token=${token}`;
     console.log("[pickme] password reset link (demo mode, no email provider):", link);
   }

@@ -20,20 +20,20 @@ export const jobSchema = z.object({
   .refine((d) => !d.budgetMin || !d.budgetMax || d.budgetMin <= d.budgetMax, { message: "Minimum can't exceed maximum", path: ["budgetMin"] });
 export type JobInput = z.infer<typeof jobSchema>;
 
-export function saveJob(recruiterId: number, d: JobInput, id?: number) {
-  const rp = q.get("SELECT company_id FROM recruiter_profiles WHERE user_id=?", recruiterId);
+export async function saveJob(recruiterId: number, d: JobInput, id?: number) {
+  const rp = await q.get("SELECT company_id FROM recruiter_profiles WHERE user_id=?", recruiterId);
   if (!rp) throw new HttpError(400, "Complete your recruiter profile first.");
-  const cat = d.categoryId ?? (d.occupationId ? q.get("SELECT category_id c FROM occupations WHERE id=?", d.occupationId)?.c : null) ?? null;
+  const cat = d.categoryId ?? (d.occupationId ? (await q.get("SELECT category_id c FROM occupations WHERE id=?", d.occupationId))?.c : null) ?? null;
   const vals = [d.title, d.description, d.employmentType, d.industry || null, cat, d.occupationId ?? null, d.occupationText || null, d.minExperience, d.educationReq || null, d.certificationsReq || null, d.languages || null, d.responsibilities || null, d.deliverables || null, d.budgetMin ?? null, d.budgetMax, d.payUnit, d.negotiable ? 1 : 0, d.workMode, d.city || null, d.state || null, d.joiningDate || null, d.deadline || null, d.workingHours || null, d.urgent ? 1 : 0, d.status];
-  return q.tx(() => {
+  return q.tx(async () => {
     let jid = id;
     if (id) {
-      const own = q.get("SELECT 1 FROM job_listings WHERE id=? AND recruiter_id=?", id, recruiterId);
+      const own = await q.get("SELECT 1 FROM job_listings WHERE id=? AND recruiter_id=?", id, recruiterId);
       if (!own) throw new HttpError(404, "Opening not found.");
-      q.run("UPDATE job_listings SET title=?,description=?,employment_type=?,industry=?,category_id=?,occupation_id=?,occupation_text=?,min_experience=?,education_req=?,certifications_req=?,languages=?,responsibilities=?,deliverables=?,budget_min=?,budget_max=?,pay_unit=?,negotiable=?,work_mode=?,city=?,state=?,joining_date=?,deadline=?,working_hours=?,urgent=?,status=?,updated_at=datetime('now') WHERE id=?", ...vals, id);
-      q.run("DELETE FROM job_required_skills WHERE job_id=?", id);
-    } else jid = q.run("INSERT INTO job_listings(title,description,employment_type,industry,category_id,occupation_id,occupation_text,min_experience,education_req,certifications_req,languages,responsibilities,deliverables,budget_min,budget_max,pay_unit,negotiable,work_mode,city,state,joining_date,deadline,working_hours,urgent,status,recruiter_id,company_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", ...vals, recruiterId, rp.company_id).lastInsertRowid;
-    for (const s of d.skills) if (q.get("SELECT 1 FROM skills WHERE id=?", s.id)) q.run("INSERT OR REPLACE INTO job_required_skills VALUES (?,?,?,?)", jid, s.id, s.importance, s.mandatory ? 1 : 0);
+      await q.run("UPDATE job_listings SET title=?,description=?,employment_type=?,industry=?,category_id=?,occupation_id=?,occupation_text=?,min_experience=?,education_req=?,certifications_req=?,languages=?,responsibilities=?,deliverables=?,budget_min=?,budget_max=?,pay_unit=?,negotiable=?,work_mode=?,city=?,state=?,joining_date=?,deadline=?,working_hours=?,urgent=?,status=?,updated_at=datetime('now') WHERE id=?", ...vals, id);
+      await q.run("DELETE FROM job_required_skills WHERE job_id=?", id);
+    } else jid = (await q.run("INSERT INTO job_listings(title,description,employment_type,industry,category_id,occupation_id,occupation_text,min_experience,education_req,certifications_req,languages,responsibilities,deliverables,budget_min,budget_max,pay_unit,negotiable,work_mode,city,state,joining_date,deadline,working_hours,urgent,status,recruiter_id,company_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", ...vals, recruiterId, rp.company_id)).lastInsertRowid;
+    for (const s of d.skills) if (await q.get("SELECT 1 FROM skills WHERE id=?", s.id)) await q.run("INSERT OR REPLACE INTO job_required_skills VALUES (?,?,?,?)", jid, s.id, s.importance, s.mandatory ? 1 : 0);
     return jid!;
   });
 }

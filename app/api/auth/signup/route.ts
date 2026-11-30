@@ -10,13 +10,13 @@ const schema = z.object({
   intent: z.enum(["talent", "recruiter"]),
 });
 export const POST = route(async (req) => {
-  rateLimit("signup:" + (req.headers.get("x-forwarded-for") || "local"), 20);
+  await rateLimit("signup:" + (req.headers.get("x-forwarded-for") || "local"), 20);
   const d = schema.parse(await body(req));
-  if (q.get("SELECT 1 FROM users WHERE email=?", d.email)) throw new HttpError(409, "An account with this email already exists. Try signing in.");
-  const id = q.tx(() => {
+  if (await q.get("SELECT 1 FROM users WHERE email=?", d.email)) throw new HttpError(409, "An account with this email already exists. Try signing in.");
+  const id = await q.tx(async () => {
     // Admin is NEVER created here; roles are limited to talent/recruiter by the schema above.
-    const uid = q.run("INSERT INTO users(email,password_hash,name,email_verified) VALUES (?,?,?,1)", d.email, hashPassword(d.password), d.name).lastInsertRowid;
-    q.run("INSERT INTO user_roles(user_id,role) VALUES (?,?)", uid, d.intent);
+    const uid = (await q.run("INSERT INTO users(email,password_hash,name,email_verified) VALUES (?,?,?,1)", d.email, hashPassword(d.password), d.name)).lastInsertRowid;
+    await q.run("INSERT INTO user_roles(user_id,role) VALUES (?,?)", uid, d.intent);
     return uid;
   });
   await createSession(id);

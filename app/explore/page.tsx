@@ -10,9 +10,9 @@ export const metadata = { title: "Explore · PICK ME" };
 export default async function Explore({ searchParams }: { searchParams: Promise<{ q?: string; category?: string }> }) {
   const sp = await searchParams; const term = (sp.q || "").trim(); const cat = Number(sp.category) || 0;
   const like = `%${term}%`;
-  const jobs = q.all(`SELECT j.*, c.name company FROM job_listings j LEFT JOIN companies c ON c.id=j.company_id WHERE j.status='active' ${cat ? "AND j.category_id=?" : ""} AND (j.title LIKE ? OR j.occupation_text LIKE ? OR EXISTS (SELECT 1 FROM job_required_skills r JOIN skills s ON s.id=r.skill_id WHERE r.job_id=j.id AND s.name LIKE ?)) ORDER BY j.created_at DESC LIMIT 30`, ...(cat ? [cat] : []), like, like, like);
-  const occs = term ? q.all(`SELECT DISTINCT o.name, o.subcategory FROM occupations o WHERE o.name LIKE ? OR EXISTS (SELECT 1 FROM occupation_aliases a WHERE a.occupation_id=o.id AND a.alias LIKE ?) LIMIT 8`, like, like) : [];
-  const cats = q.all("SELECT id,name FROM skill_categories WHERE active=1 ORDER BY name");
+  const jobs = await q.all(`SELECT j.*, c.name company FROM job_listings j LEFT JOIN companies c ON c.id=j.company_id WHERE j.status='active' ${cat ? "AND j.category_id=?" : ""} AND (j.title LIKE ? OR j.occupation_text LIKE ? OR EXISTS (SELECT 1 FROM job_required_skills r JOIN skills s ON s.id=r.skill_id WHERE r.job_id=j.id AND s.name LIKE ?)) ORDER BY j.created_at DESC LIMIT 30`, ...(cat ? [cat] : []), like, like, like);
+  const occs = term ? await q.all(`SELECT DISTINCT o.name, o.subcategory FROM occupations o WHERE o.name LIKE ? OR EXISTS (SELECT 1 FROM occupation_aliases a WHERE a.occupation_id=o.id AND a.alias LIKE ?) LIMIT 8`, like, like) : [];
+  const cats = await q.all("SELECT id,name FROM skill_categories WHERE active=1 ORDER BY name");
   return (
     <div>
       <header className="border-b border-line"><div className="container-x flex h-16 items-center justify-between"><Logo /><div className="flex items-center gap-3"><ThemeToggle /><Link href="/login" className="text-sm font-semibold">Sign in</Link><Link href="/signup" className="rounded-xl gold-gradient px-4 py-2 text-sm font-bold text-navy">Get started</Link></div></div></header>

@@ -24,15 +24,15 @@ export async function callClaude(system: string, messages: { role: "user" | "ass
 export const aiConfigured = () => !!process.env.ANTHROPIC_API_KEY;
 
 export async function generateProposal(talentId: number, jobId: number, highlight: string[] = []): Promise<{ text: string; contribution: string; source: AiSource }> {
-  const u = q.get("SELECT name FROM users WHERE id=?", talentId); const p = q.get("SELECT * FROM job_seeker_profiles WHERE user_id=?", talentId);
-  const j = q.get("SELECT * FROM job_listings WHERE id=?", jobId);
+  const u = await q.get("SELECT name FROM users WHERE id=?", talentId); const p = await q.get("SELECT * FROM job_seeker_profiles WHERE user_id=?", talentId);
+  const j = await q.get("SELECT * FROM job_listings WHERE id=?", jobId);
   if (!u || !p || !j) throw new Error("not found");
-  const comp = q.get("SELECT name FROM companies WHERE id=?", j.company_id)?.name || "your team";
-  const mySkills = q.all("SELECT s.name FROM user_skills us JOIN skills s ON s.id=us.skill_id WHERE us.user_id=?", talentId).map((r) => r.name as string);
-  const need = q.all("SELECT s.name FROM job_required_skills r JOIN skills s ON s.id=r.skill_id WHERE r.job_id=?", jobId).map((r) => r.name as string);
-  const match = scoreFor(talentId, jobId);
+  const comp = (await q.get("SELECT name FROM companies WHERE id=?", j.company_id))?.name || "your team";
+  const mySkills = (await q.all("SELECT s.name FROM user_skills us JOIN skills s ON s.id=us.skill_id WHERE us.user_id=?", talentId)).map((r) => r.name as string);
+  const need = (await q.all("SELECT s.name FROM job_required_skills r JOIN skills s ON s.id=r.skill_id WHERE r.job_id=?", jobId)).map((r) => r.name as string);
+  const match = await scoreFor(talentId, jobId);
   const hl = highlight.length ? highlight : match?.matchedSkills.length ? match.matchedSkills : mySkills.slice(0, 4);
-  const exp = q.get("SELECT title,employer FROM experience WHERE user_id=? ORDER BY start_year DESC", talentId);
+  const exp = await q.get("SELECT title,employer FROM experience WHERE user_id=? ORDER BY start_year DESC", talentId);
   const first = u.name.split(" ")[0];
 
   const facts = `Candidate: ${u.name}; headline: ${p.headline}; ${p.years_experience} years experience; skills: ${mySkills.join(", ")}; latest role: ${exp ? exp.title + (exp.employer ? " at " + exp.employer : "") : "n/a"}; about: ${p.about}.\nJob: ${j.title} at ${comp}; needs: ${need.join(", ")}; description: ${j.description}\nSkills to highlight: ${hl.join(", ")}`;

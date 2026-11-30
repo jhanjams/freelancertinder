@@ -17,7 +17,7 @@ export function suggestedPrompts(mode: string) {
   return ["How do I find graphic design jobs?", "Why am I getting a low match score?", "Help me write a proposal", "How can I improve my profile?", "How do swipes work?"];
 }
 
-function knowledge(user: SessionUser, mode: string, msg: string): { reply: string; actions: AssistantAction[] } {
+async function knowledge(user: SessionUser, mode: string, msg: string): Promise<{ reply: string; actions: AssistantAction[] }> {
   const m = msg.toLowerCase();
   const A = (label: string, href: string) => ({ label, href });
   const first = user.name.split(" ")[0];
@@ -33,7 +33,7 @@ function knowledge(user: SessionUser, mode: string, msg: string): { reply: strin
       const mt = m.match(/(?:with|who know|knowing|skilled in)\s+([a-z0-9+#.\- ]+?)(?: experience| skills?)?\s*[?.!]*$/);
       const term = mt?.[1]?.trim();
       if (term) {
-        const rows = q.all(`SELECT u.id,u.name,p.headline,p.years_experience y,p.city FROM users u JOIN job_seeker_profiles p ON p.user_id=u.id JOIN user_skills us ON us.user_id=u.id JOIN skills s ON s.id=us.skill_id
+        const rows = await q.all(`SELECT u.id,u.name,p.headline,p.years_experience y,p.city FROM users u JOIN job_seeker_profiles p ON p.user_id=u.id JOIN user_skills us ON us.user_id=u.id JOIN skills s ON s.id=us.skill_id
           WHERE u.status='active' AND u.privacy_discoverable=1 AND (s.name LIKE ? OR EXISTS (SELECT 1 FROM skill_aliases a WHERE a.skill_id=s.id AND a.alias LIKE ?)) GROUP BY u.id ORDER BY p.years_experience DESC LIMIT 4`, `%${term}%`, `%${term}%`);
         if (rows.length) return { reply: `I found ${rows.length} discoverable candidate${rows.length > 1 ? "s" : ""} listing “${term}”:\n` + rows.map((r) => `• ${r.name} — ${r.headline} (${r.y} yrs, ${r.city})`).join("\n") + "\n\nOpen Discover Talent, pick one of your openings and swipe to see full match breakdowns. Note that skills are self-reported and not independently verified.", actions: [A("Discover talent", "/recruiter/discover")] };
         return { reply: `I couldn't find discoverable candidates listing “${term}”. Try a related skill or broaden the location. You can also post a job — candidates who match will be notified.`, actions: [A("Discover talent", "/recruiter/discover"), A("Post a job", "/recruiter/post")] };
@@ -48,12 +48,12 @@ function knowledge(user: SessionUser, mode: string, msg: string): { reply: strin
   // ---------- talent ----------
   if (mode === "talent") {
     if (has(m, "graphic", "design job", "find job", "find work", "find a job", "opportunit", "jobs for", "looking for work")) {
-      const rows = rankJobsForTalent(user.id, q.all("SELECT * FROM job_listings WHERE status='active' AND recruiter_id<>? LIMIT 100", user.id)).slice(0, 3);
+      const rows = (await rankJobsForTalent(user.id, await q.all("SELECT * FROM job_listings WHERE status='active' AND recruiter_id<>? LIMIT 100", user.id))).slice(0, 3);
       const list = rows.length ? "\n\nTop picks for you right now:\n" + rows.map((r) => `• ${r.job.title} — ${r.match.overall}% match`).join("\n") : "";
       return { reply: "Open Discover: your best-matched opportunities appear first. Swipe right (or press →) to apply — you'll write a short proposal — or swipe left to pass. You can filter by category, skills, location, work mode and pay." + list, actions: [A("Discover opportunities", "/talent/discover")] };
     }
     if (has(m, "low match", "match score", "why am i", "why is my score", "understand match")) {
-      const rows = rankJobsForTalent(user.id, q.all("SELECT * FROM job_listings WHERE status='active' AND recruiter_id<>? LIMIT 100", user.id));
+      const rows = await rankJobsForTalent(user.id, await q.all("SELECT * FROM job_listings WHERE status='active' AND recruiter_id<>? LIMIT 100", user.id));
       const worst = rows.filter((r) => r.match.overall < 60)[0];
       let extra = "";
       if (worst) extra = `\n\nFor example, “${worst.job.title}” scores ${worst.match.overall}%. ${worst.match.gaps.slice(0, 2).join(" ")} Adding the missing skills to your profile (only if you truly have them) is the fastest way to raise it.`;
@@ -61,7 +61,7 @@ function knowledge(user: SessionUser, mode: string, msg: string): { reply: strin
     }
     if (has(m, "proposal", "apply", "cover")) return { reply: "When you swipe right on an opportunity, a proposal dialog opens. It pre-selects your relevant skills — pick which to highlight, add a short intro and what you can contribute, set your price and timeline, and optionally attach portfolio items. Press “Write with AI” for a draft built from your real profile (you can edit it before sending). You can only submit one proposal per listing, and you can edit or withdraw it until it's accepted.", actions: [A("Discover opportunities", "/talent/discover"), A("My applications", "/talent/applications")] };
     if (has(m, "improve", "profile", "complete", "add skill", "portfolio")) {
-      const c = talentCompletion(user.id);
+      const c = await talentCompletion(user.id);
       return { reply: `Your profile is ${c.pct}% complete.` + (c.missing.length ? " Next best steps:\n" + c.missing.slice(0, 4).map((x) => "• " + x).join("\n") : " Nice work!") + "\n\nNo degree? That's fine — describe your practical experience and add photos or samples of your work.", actions: [A("Edit profile", "/talent/profile"), A("My portfolio", "/talent/portfolio")] };
     }
     if (has(m, "swipe")) return { reply: "Swipe right (or →) = interested, swipe left (or ←) = pass. On PICK ME a right swipe opens a proposal so the recruiter hears from you. When the recruiter also swipes right on you for that job, it's a mutual match and messaging unlocks. A match is not a hire — the recruiter confirms hires separately.", actions: [A("Start swiping", "/talent/discover")] };
@@ -86,7 +86,7 @@ function knowledge(user: SessionUser, mode: string, msg: string): { reply: strin
 }
 
 export async function assistantReply(user: SessionUser, mode: string, page: string, message: string, history: { role: "user" | "assistant"; content: string }[]): Promise<AssistantReply> {
-  const base = knowledge(user, mode, message);
+  const base = await knowledge(user, mode, message);
   const sys = `You are "Pick Me Assistant" inside PICK ME, an Indian talent-and-jobs marketplace with swipe-based matching. The user is a ${mode}. They are on page ${page}. Be concise (max 120 words), friendly and accurate. Platform facts: match score weights Skills35/Experience20/Budget15/Qualifications10/Location10/Availability10; right-swipe by talent opens a proposal; mutual match needs proposal + recruiter interest; a match is not a hire; platform doesn't independently verify claims; messaging only after match or interview invite. Never reveal other users' private data. If unsure, say so. Baseline guidance to stay consistent with:\n${base.reply}`;
   const ai = await callClaude(sys, [...history.slice(-8), { role: "user", content: message }], 450);
   return { reply: ai || base.reply, actions: base.actions, source: ai ? "claude" : "rule-based" };

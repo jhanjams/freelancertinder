@@ -8,9 +8,9 @@ import { matchLabel } from "@/lib/matching";
 export const GET = route(async (req) => {
   const u = await requireUser(); const sp = req.nextUrl.searchParams;
   const jobId = Number(sp.get("jobId")); const talentId = Number(sp.get("talentId") || u.id);
-  const job = q.get("SELECT recruiter_id FROM job_listings WHERE id=?", jobId);
+  const job = await q.get("SELECT recruiter_id FROM job_listings WHERE id=?", jobId);
   if (!job) throw new HttpError(404, "Not found.");
   if (talentId !== u.id && job.recruiter_id !== u.id) throw new HttpError(403, "Not allowed.");
-  const m = scoreFor(talentId, jobId);
-  return { match: m, label: m ? matchLabel(m.overall) : null, weights: getWeights() };
+  const m = await scoreFor(talentId, jobId);
+  return { match: m, label: m ? matchLabel(m.overall) : null, weights: await getWeights() };
 });

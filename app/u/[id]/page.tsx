@@ -8,11 +8,11 @@ import { MapPin } from "lucide-react";
 export const dynamic = "force-dynamic";
 // Public freelancer page — ONLY exists when the freelancer switches on "Public profile". No phone, email, documents or pay shown.
 const get = (id: string) => q.get("SELECT u.id,u.name,u.avatar_url,u.linkedin_url,p.* FROM users u JOIN job_seeker_profiles p ON p.user_id=u.id WHERE u.id=? AND u.public_profile=1 AND u.status='active'", Number(id));
-export async function generateMetadata({ params }: { params: Promise<{ id: string }> }) { const t = get((await params).id); return t ? { title: `${t.name} · Pick Me`, description: t.headline } : {}; }
+export async function generateMetadata({ params }: { params: Promise<{ id: string }> }) { const t = await get((await params).id); return t ? { title: `${t.name} · Pick Me`, description: t.headline } : {}; }
 export default async function PublicProfile({ params }: { params: Promise<{ id: string }> }) {
-  const t = get((await params).id); if (!t) notFound();
-  const skills = q.all("SELECT s.name FROM user_skills us JOIN skills s ON s.id=us.skill_id WHERE us.user_id=? ORDER BY s.name", t.id);
-  const work = q.all("SELECT i.title,i.description FROM portfolio_items i JOIN portfolios pf ON pf.id=i.portfolio_id WHERE pf.user_id=? ORDER BY i.id DESC LIMIT 6", t.id);
+  const t = await get((await params).id); if (!t) notFound();
+  const skills = await q.all("SELECT s.name FROM user_skills us JOIN skills s ON s.id=us.skill_id WHERE us.user_id=? ORDER BY s.name", t.id);
+  const work = await q.all("SELECT i.title,i.description FROM portfolio_items i JOIN portfolios pf ON pf.id=i.portfolio_id WHERE pf.user_id=? ORDER BY i.id DESC LIMIT 6", t.id);
   return (
     <div><header className="border-b border-line"><div className="container-x flex h-16 items-center justify-between"><Logo /><Link href="/signup?role=recruiter" className="rounded-xl gold-gradient px-4 py-2 text-sm font-bold text-navy">Hire on Pick Me</Link></div></header>
       <main className="container-x max-w-3xl py-12">

@@ -17,15 +17,15 @@ export const GET = route(async (req) => {
   const me: any = await (await fetch("https://api.linkedin.com/v2/userinfo", { headers: { authorization: `Bearer ${tok.access_token}` } })).json().catch(() => ({}));
   if (!me.sub || !me.email) return fail("LinkedIn didn't share an email address.");
   const email = String(me.email).toLowerCase();
-  let u = q.get("SELECT * FROM users WHERE linkedin_sub=?", me.sub) || q.get("SELECT * FROM users WHERE email=?", email);
+  let u = await q.get("SELECT * FROM users WHERE linkedin_sub=?", me.sub) || await q.get("SELECT * FROM users WHERE email=?", email);
   if (u?.status === "suspended") return fail("This account has been suspended.");
-  if (u && q.get("SELECT 1 FROM user_roles WHERE user_id=? AND role='admin'", u.id)) return fail("Admin accounts must sign in with a password.");
+  if (u && await q.get("SELECT 1 FROM user_roles WHERE user_id=? AND role='admin'", u.id)) return fail("Admin accounts must sign in with a password.");
   if (!u) {
-    const id = q.tx(() => { const uid = q.run("INSERT INTO users(email,password_hash,name,avatar_url,email_verified,linkedin_sub) VALUES (?,?,?,?,1,?)", email, hashPassword(randomBytes(24).toString("hex")), me.name || email.split("@")[0], me.picture || null, me.sub).lastInsertRowid; q.run("INSERT INTO user_roles(user_id,role) VALUES (?,?)", uid, intent === "recruiter" ? "recruiter" : "talent"); return uid; });
-    u = q.get("SELECT * FROM users WHERE id=?", id)!;
-  } else if (!u.linkedin_sub) q.run("UPDATE users SET linkedin_sub=?, avatar_url=COALESCE(avatar_url,?) WHERE id=?", me.sub, me.picture || null, u.id);
+    const id = await q.tx(async () => { const uid = (await q.run("INSERT INTO users(email,password_hash,name,avatar_url,email_verified,linkedin_sub) VALUES (?,?,?,?,1,?)", email, hashPassword(randomBytes(24).toString("hex")), me.name || email.split("@")[0], me.picture || null, me.sub)).lastInsertRowid; await q.run("INSERT INTO user_roles(user_id,role) VALUES (?,?)", uid, intent === "recruiter" ? "recruiter" : "talent"); return uid; });
+    u = (await q.get("SELECT * FROM users WHERE id=?", id))!;
+  } else if (!u.linkedin_sub) await q.run("UPDATE users SET linkedin_sub=?, avatar_url=COALESCE(avatar_url,?) WHERE id=?", me.sub, me.picture || null, u.id);
   await createSession(u.id);
-  const roles = q.all("SELECT role FROM user_roles WHERE user_id=?", u.id).map((r) => r.role);
+  const roles = (await q.all("SELECT role FROM user_roles WHERE user_id=?", u.id)).map((r) => r.role);
   const next = roles.includes("admin") ? "/admin" : roles.includes("talent") ? (u.onboarded_talent ? "/talent" : "/onboarding/talent") : (u.onboarded_recruiter ? "/recruiter" : "/onboarding/recruiter");
   const res = NextResponse.redirect(`${appBase(req)}${next}`); res.cookies.delete("pm_li_state"); return res;
 });

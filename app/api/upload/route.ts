@@ -21,7 +21,7 @@ const MAGIC: Record<string, (b: Buffer) => boolean> = {
 
 export const POST = route(async (req) => {
   const u = await requireUser();
-  rateLimit("upload:" + u.id, 30);
+  await rateLimit("upload:" + u.id, 30);
   const form = await req.formData();
   const kind = String(form.get("kind") || ""); const file = form.get("file");
   const rule = RULES[kind];
@@ -34,8 +34,8 @@ export const POST = route(async (req) => {
   const name = `${randomBytes(16).toString("hex")}.${EXT[file.type]}`;
   const dir = path.join(process.cwd(), "data", "uploads"); fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, name), buf);
-  q.run("INSERT INTO files(name,owner_id,kind,original_name,mime,size) VALUES (?,?,?,?,?,?)", name, u.id, kind, file.name.slice(0, 120), file.type, buf.length);
-  if (kind === "avatar") q.run("UPDATE users SET avatar_url=? WHERE id=?", `/api/files/${name}`, u.id);
-  if (kind === "resume") q.run("UPDATE job_seeker_profiles SET resume_file=? WHERE user_id=?", name, u.id);
+  await q.run("INSERT INTO files(name,owner_id,kind,original_name,mime,size) VALUES (?,?,?,?,?,?)", name, u.id, kind, file.name.slice(0, 120), file.type, buf.length);
+  if (kind === "avatar") await q.run("UPDATE users SET avatar_url=? WHERE id=?", `/api/files/${name}`, u.id);
+  if (kind === "resume") await q.run("UPDATE job_seeker_profiles SET resume_file=? WHERE user_id=?", name, u.id);
   return { name, url: `/api/files/${name}`, kind, original: file.name };
 });

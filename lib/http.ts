@@ -13,7 +13,7 @@ export function route(fn: (req: NextRequest, ctx: Ctx) => Promise<any>) {
     } catch (e: any) {
       if (e instanceof HttpError) return NextResponse.json({ error: e.message }, { status: e.status });
       if (e instanceof ZodError) return NextResponse.json({ error: e.issues.map((i) => `${i.path.join(".") || "input"}: ${i.message}`).join("; "), issues: e.issues }, { status: 400 });
-      if (e?.message?.includes("UNIQUE")) return NextResponse.json({ error: "That already exists." }, { status: 409 });
+      if (e?.code === "23505") return NextResponse.json({ error: "That already exists." }, { status: 409 });
       console.error("[api]", req.method, req.nextUrl.pathname, e);
       return NextResponse.json({ error: "Something went wrong on our side. Please try again." }, { status: 500 });
     }

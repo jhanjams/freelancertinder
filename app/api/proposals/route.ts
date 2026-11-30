@@ -13,12 +13,12 @@ const schema = z.object({
 });
 export const GET = route(async () => {
   const u = await requireRole("talent");
-  const rows = q.all("SELECT * FROM proposals WHERE talent_id=? ORDER BY updated_at DESC", u.id);
-  return { proposals: rows.map((p) => { const j = q.get("SELECT * FROM job_listings WHERE id=?", p.job_id); return { ...proposalOut(p), job: j ? jobCard(j, null, u.id) : null, matched: !!q.get("SELECT 1 FROM matches WHERE job_id=? AND talent_id=?", p.job_id, u.id), employment: q.get("SELECT id,status FROM employment_records WHERE job_id=? AND talent_id=?", p.job_id, u.id) || null, conversationId: q.get("SELECT id FROM conversations WHERE job_id=? AND talent_id=?", p.job_id, u.id)?.id ?? null, liveScore: scoreFor(u.id, p.job_id)?.overall }; }) };
+  const rows = await q.all("SELECT * FROM proposals WHERE talent_id=? ORDER BY updated_at DESC", u.id);
+  return { proposals: await Promise.all(rows.map(async (p) => { const j = await q.get("SELECT * FROM job_listings WHERE id=?", p.job_id); return { ...await proposalOut(p), job: j ? await jobCard(j, null, u.id) : null, matched: !!await q.get("SELECT 1 FROM matches WHERE job_id=? AND talent_id=?", p.job_id, u.id), employment: await q.get("SELECT id,status FROM employment_records WHERE job_id=? AND talent_id=?", p.job_id, u.id) || null, conversationId: (await q.get("SELECT id FROM conversations WHERE job_id=? AND talent_id=?", p.job_id, u.id))?.id ?? null, liveScore: (await scoreFor(u.id, p.job_id))?.overall }; })) };
 });
 export const POST = route(async (req) => {
   const u = await requireRole("talent");
-  rateLimit("proposal:" + u.id, 30);
+  await rateLimit("proposal:" + u.id, 30);
   const d = schema.parse(await body(req));
   return submitProposal(u.id, { ...d, contribution: d.contribution || undefined, timeline: d.timeline || undefined });
 });

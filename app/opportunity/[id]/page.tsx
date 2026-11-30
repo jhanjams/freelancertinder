@@ -8,12 +8,12 @@ import { MapPin } from "lucide-react";
 export const dynamic = "force-dynamic";
 const get = (id: string) => q.get("SELECT j.*, c.name company, c.description company_desc FROM job_listings j LEFT JOIN companies c ON c.id=j.company_id WHERE j.id=? AND j.status='active'", Number(id));
 export async function generateMetadata({ params }: { params: Promise<{ id: string }> }) {
-  const j = get((await params).id); if (!j) return {};
+  const j = await get((await params).id); if (!j) return {};
   return { title: `${j.title} · ${j.company} · Pick Me`, description: String(j.description).slice(0, 180), openGraph: { title: `${j.title} — ${j.company}`, description: String(j.description).slice(0, 180) } };
 }
 export default async function Opportunity({ params }: { params: Promise<{ id: string }> }) {
-  const j = get((await params).id); if (!j) notFound();
-  const skills = q.all("SELECT s.name, r.importance FROM job_required_skills r JOIN skills s ON s.id=r.skill_id WHERE r.job_id=?", j.id);
+  const j = await get((await params).id); if (!j) notFound();
+  const skills = await q.all("SELECT s.name, r.importance FROM job_required_skills r JOIN skills s ON s.id=r.skill_id WHERE r.job_id=?", j.id);
   return (
     <div><header className="border-b border-line"><div className="container-x flex h-16 items-center justify-between"><Logo /><Link href="/signup?role=talent" className="rounded-xl gold-gradient px-4 py-2 text-sm font-bold text-navy">Apply on Pick Me</Link></div></header>
       <main className="container-x max-w-3xl py-12">

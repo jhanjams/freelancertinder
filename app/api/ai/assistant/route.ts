@@ -9,7 +9,7 @@ export const GET = route(async (req) => {
 });
 export const POST = route(async (req) => {
   const u = await requireUser();
-  rateLimit("assistant:" + u.id, 30);
+  await rateLimit("assistant:" + u.id, 30);
   const d = z.object({ message: z.string().trim().min(1).max(800), mode: z.enum(["talent", "recruiter", "admin"]), page: z.string().max(200).default("/"), history: z.array(z.object({ role: z.enum(["user", "assistant"]), content: z.string().max(2000) })).max(20).default([]) }).parse(await body(req));
   const mode = d.mode === "admin" && !u.isAdmin ? "talent" : d.mode === "recruiter" && !u.isRecruiter ? "talent" : d.mode === "talent" && !u.isTalent && u.isRecruiter ? "recruiter" : d.mode;
   return assistantReply(u, mode, d.page, d.message, d.history);
