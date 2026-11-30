@@ -1,0 +1,2 @@
+import Link from "next/link";
+export default function NotFound() { return <div className="flex min-h-dvh flex-col items-center justify-center px-6 text-center"><p className="text-6xl font-black text-gold">404</p><h1 className="mt-2 text-2xl font-extrabold">We couldn't find that page</h1><Link href="/" className="mt-6 rounded-xl gold-gradient px-6 py-3 font-bold text-navy">Back to PICK ME</Link></div>; }

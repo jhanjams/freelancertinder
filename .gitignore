@@ -1,0 +1,9 @@
+node_modules
+.next
+data/*.db*
+data/uploads
+.env
+.env.local
+tsconfig.tsbuildinfo
+next-env.d.ts
+.DS_Store
