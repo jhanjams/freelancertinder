@@ -14,7 +14,7 @@ export const POST = route(async (req) => {
     const token = randomBytes(24).toString("hex");
     await q.run("INSERT INTO password_resets(token,user_id,expires_at) VALUES (?,?,datetime('now','+1 hour'))", token, u.id);
     link = `/reset-password?token=${token}`;
-    console.log("[pickme] password reset link (demo mode, no email provider):", link);
+    if (process.env.NODE_ENV !== "production") console.log("[pickme] password reset link (demo mode, no email provider):", link); // never log reset tokens in production
   }
   // Same message either way so accounts can't be enumerated; demo link only exposed outside production.
   return { ok: true, message: "If an account exists for that email, a reset link has been sent.", demoLink: process.env.NODE_ENV !== "production" ? link : undefined };

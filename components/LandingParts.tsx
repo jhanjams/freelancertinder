@@ -40,9 +40,9 @@ export function HeroPreview() {
     <div className="relative mx-auto w-full max-w-[340px]">
       <div className="relative h-[400px]"><AnimatePresence>{visible.slice().reverse().map(({ s, key }) => { const idx = visible.findIndex((v) => v.key === key); return <SwipeCard key={key} s={s} index={idx} top={idx === 0} onSwipe={swipe} />; })}</AnimatePresence></div>
       <div className="mt-6 flex items-center justify-center gap-5">
-        <button onClick={() => swipe("left")} aria-label="Pass" className="flex h-14 w-14 items-center justify-center rounded-full border-2 border-white/20 bg-white/10 text-white backdrop-blur transition hover:scale-110 hover:border-rose-400 hover:text-rose-300"><X className="h-6 w-6" /></button>
+        <button onClick={() => swipe("left")} aria-label="Pass" className="flex h-14 w-14 items-center justify-center rounded-full border-2 border-rose-400 bg-rose-500/25 text-rose-300 backdrop-blur transition hover:scale-110 hover:bg-rose-500 hover:text-white"><X className="h-6 w-6" strokeWidth={3} /></button>
         <button onClick={() => swipe("right")} aria-label="Interested" className="flex h-16 w-16 items-center justify-center rounded-full gold-gradient text-navy shadow-lift transition hover:scale-110"><Heart className="h-7 w-7" fill="currentColor" /></button>
-        <button onClick={() => swipe("right")} aria-label="Apply" className="flex h-14 w-14 items-center justify-center rounded-full border-2 border-white/20 bg-white/10 text-white backdrop-blur transition hover:scale-110 hover:border-emerald-400 hover:text-emerald-300"><Check className="h-6 w-6" /></button>
+        <button onClick={() => swipe("right")} aria-label="Apply" className="flex h-14 w-14 items-center justify-center rounded-full border-2 border-emerald-400 bg-emerald-500/25 text-emerald-300 backdrop-blur transition hover:scale-110 hover:bg-emerald-500 hover:text-white"><Check className="h-6 w-6" strokeWidth={3} /></button>
       </div>
       <p aria-live="polite" className="mt-3 h-5 text-center text-sm font-semibold text-gold">{last === "right" ? "Nice — in PICK ME you'd now send a quick proposal ✨" : last === "left" ? "Passed. Next opportunity →" : ""}</p>
     </div>

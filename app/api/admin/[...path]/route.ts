@@ -103,11 +103,11 @@ async function handle(req: NextRequest, ctx: Ctx) {
       if (d.fromId === d.toId) throw new HttpError(400, "Choose two different skills.");
       await q.tx(async () => {
         const from = await q.get("SELECT name FROM skills WHERE id=?", d.fromId); if (!from) throw new HttpError(404, "Skill not found");
-        await q.run("INSERT OR IGNORE INTO user_skills SELECT user_id, ? FROM user_skills WHERE skill_id=?", d.toId, d.fromId); await q.run("DELETE FROM user_skills WHERE skill_id=?", d.fromId);
-        await q.run("INSERT OR IGNORE INTO job_required_skills SELECT job_id, ?, importance, mandatory FROM job_required_skills WHERE skill_id=?", d.toId, d.fromId); await q.run("DELETE FROM job_required_skills WHERE skill_id=?", d.fromId);
-        await q.run("INSERT OR IGNORE INTO proposal_skills SELECT proposal_id, ? FROM proposal_skills WHERE skill_id=?", d.toId, d.fromId); await q.run("DELETE FROM proposal_skills WHERE skill_id=?", d.fromId);
-        await q.run("INSERT OR IGNORE INTO occupation_skills SELECT occupation_id, ? FROM occupation_skills WHERE skill_id=?", d.toId, d.fromId); await q.run("DELETE FROM occupation_skills WHERE skill_id=?", d.fromId);
-        await q.run("UPDATE OR IGNORE skill_aliases SET skill_id=? WHERE skill_id=?", d.toId, d.fromId);
+        await q.run("INSERT OR IGNORE INTO user_skills SELECT user_id, ?::int FROM user_skills WHERE skill_id=?", d.toId, d.fromId); await q.run("DELETE FROM user_skills WHERE skill_id=?", d.fromId);
+        await q.run("INSERT OR IGNORE INTO job_required_skills SELECT job_id, ?::int, importance, mandatory FROM job_required_skills WHERE skill_id=?", d.toId, d.fromId); await q.run("DELETE FROM job_required_skills WHERE skill_id=?", d.fromId);
+        await q.run("INSERT OR IGNORE INTO proposal_skills SELECT proposal_id, ?::int FROM proposal_skills WHERE skill_id=?", d.toId, d.fromId); await q.run("DELETE FROM proposal_skills WHERE skill_id=?", d.fromId);
+        await q.run("INSERT OR IGNORE INTO occupation_skills SELECT occupation_id, ?::int FROM occupation_skills WHERE skill_id=?", d.toId, d.fromId); await q.run("DELETE FROM occupation_skills WHERE skill_id=?", d.fromId);
+        await q.run("UPDATE skill_aliases SET skill_id=? WHERE skill_id=?", d.toId, d.fromId);
         await q.run("INSERT OR IGNORE INTO skill_aliases(skill_id,alias) VALUES (?,?)", d.toId, from.name);
         await q.run("DELETE FROM skill_related WHERE skill_id=? OR related_id=?", d.fromId, d.fromId);
         await q.run("UPDATE skills SET merged_into=?, active=0 WHERE id=?", d.toId, d.fromId);

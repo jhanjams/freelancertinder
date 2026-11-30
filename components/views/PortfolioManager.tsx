@@ -34,7 +34,7 @@ export function PortfolioManager({ compact = false }: { compact?: boolean }) {
           <Field label="Title" error={errs.title}><input className="input" value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} placeholder="e.g. Café rebrand, Apartment wiring" /></Field>
           <Field label="Description (optional)"><textarea className="input min-h-20" value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} maxLength={500} /></Field>
           <Field label="Link (optional)" error={errs.link}><input className="input" value={f.link} onChange={(e) => setF({ ...f, link: e.target.value })} placeholder="https://…" /></Field>
-          <Field label="Image or PDF (optional)" hint="JPG, PNG, WebP or PDF · up to 8 MB. Files are private to signed-in users.">
+          <Field label="Image or PDF (optional)" hint="JPG, PNG, WebP or PDF · up to 4 MB. Files are private to signed-in users.">
             <input ref={inp} type="file" accept="image/jpeg,image/png,image/webp,application/pdf" className="hidden" onChange={(e) => setFile(e.target.files?.[0] || null)} />
             <button type="button" onClick={() => inp.current?.click()} className="flex w-full items-center justify-center gap-2 rounded-xl border-2 border-dashed border-line p-4 text-sm font-semibold hover:border-gold"><Upload className="h-4 w-4" />{file ? file.name : "Choose a file"}</button></Field>
         </div>

@@ -1,5 +1,3 @@
-import fs from "node:fs";
-import path from "node:path";
 import { randomBytes } from "node:crypto";
 import { q } from "@/lib/db";
 import { route, HttpError } from "@/lib/http";
@@ -8,10 +6,10 @@ import { requireUser, rateLimit } from "@/lib/auth";
 const RULES: Record<string, { mimes: string[]; max: number }> = {
   avatar: { mimes: ["image/jpeg", "image/png", "image/webp"], max: 3e6 },
   logo: { mimes: ["image/jpeg", "image/png", "image/webp", "image/svg+xml"], max: 3e6 },
-  resume: { mimes: ["application/pdf"], max: 5e6 },
-  portfolio: { mimes: ["image/jpeg", "image/png", "image/webp", "application/pdf"], max: 8e6 },
-  certificate: { mimes: ["image/jpeg", "image/png", "application/pdf"], max: 5e6 },
-  verification: { mimes: ["image/jpeg", "image/png", "application/pdf"], max: 5e6 },
+  resume: { mimes: ["application/pdf"], max: 4e6 },
+  portfolio: { mimes: ["image/jpeg", "image/png", "image/webp", "application/pdf"], max: 4e6 },
+  certificate: { mimes: ["image/jpeg", "image/png", "application/pdf"], max: 4e6 },
+  verification: { mimes: ["image/jpeg", "image/png", "application/pdf"], max: 4e6 },
 };
 const EXT: Record<string, string> = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/svg+xml": "svg", "application/pdf": "pdf" };
 const MAGIC: Record<string, (b: Buffer) => boolean> = {
@@ -32,9 +30,7 @@ export const POST = route(async (req) => {
   const buf = Buffer.from(await file.arrayBuffer());
   if (!MAGIC[file.type]?.(buf)) throw new HttpError(415, "The file contents don't match its type.");
   const name = `${randomBytes(16).toString("hex")}.${EXT[file.type]}`;
-  const dir = path.join(process.cwd(), "data", "uploads"); fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, name), buf);
-  await q.run("INSERT INTO files(name,owner_id,kind,original_name,mime,size) VALUES (?,?,?,?,?,?)", name, u.id, kind, file.name.slice(0, 120), file.type, buf.length);
+  await q.run("INSERT INTO files(name,owner_id,kind,original_name,mime,size,data) VALUES (?,?,?,?,?,?,?)", name, u.id, kind, file.name.slice(0, 120), file.type, buf.length, buf);
   if (kind === "avatar") await q.run("UPDATE users SET avatar_url=? WHERE id=?", `/api/files/${name}`, u.id);
   if (kind === "resume") await q.run("UPDATE job_seeker_profiles SET resume_file=? WHERE user_id=?", name, u.id);
   return { name, url: `/api/files/${name}`, kind, original: file.name };

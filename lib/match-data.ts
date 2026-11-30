@@ -35,8 +35,43 @@ export async function loadCandidate(userId: number): Promise<Candidate | null> {
   };
 }
 
+/** Batched version of loadCandidate: 5 queries total no matter how many people (ranking used to cost ~10 queries per person). */
+export async function loadCandidates(userIds: number[]): Promise<Map<number, Candidate>> {
+  const out = new Map<number, Candidate>(); if (!userIds.length) return out;
+  const [profiles, skills, edus, certs, exps] = await Promise.all([
+    q.all("SELECT * FROM job_seeker_profiles WHERE user_id = ANY(?::int[])", userIds),
+    q.all("SELECT user_id, skill_id FROM user_skills WHERE user_id = ANY(?::int[])", userIds),
+    q.all("SELECT user_id, qualification, field FROM education WHERE user_id = ANY(?::int[])", userIds),
+    q.all("SELECT user_id, name, issuer FROM certifications WHERE user_id = ANY(?::int[])", userIds),
+    q.all("SELECT user_id, title FROM experience WHERE user_id = ANY(?::int[])", userIds),
+  ]);
+  const by = (rows: any[]) => { const m = new Map<number, any[]>(); for (const r of rows) { const a = m.get(r.user_id); if (a) a.push(r); else m.set(r.user_id, [r]); } return m; };
+  const S = by(skills), E = by(edus), C = by(certs), X = by(exps);
+  for (const p of profiles) {
+    const id = p.user_id as number;
+    out.set(id, {
+      skillIds: (S.get(id) || []).map((r) => r.skill_id), years: p.years_experience || 0, expectedAmount: p.expected_amount, expectedUnit: p.expected_unit, availability: p.availability,
+      workMode: p.work_mode, city: p.city, state: p.state, preferredLocations: String(p.preferred_locations || "").split(",").map((x: string) => x.trim()).filter(Boolean),
+      credentialTexts: [...(E.get(id) || []).map((e) => `${e.qualification} ${e.field || ""}`), ...(C.get(id) || []).map((e) => `${e.name} ${e.issuer || ""}`)],
+      experienceTitles: (X.get(id) || []).map((e) => e.title), headline: p.headline,
+    });
+  }
+  return out;
+}
+
+/** Batched version of loadJobReq: one query for the required skills of every job. */
+export async function loadJobReqs(jobs: any[]): Promise<Map<number, JobReq>> {
+  const out = new Map<number, JobReq>(); if (!jobs.length) return out;
+  const rows = await q.all("SELECT job_id, skill_id id, importance, mandatory FROM job_required_skills WHERE job_id = ANY(?::int[])", jobs.map((j) => j.id));
+  for (const j of jobs) out.set(j.id, buildJobReq(j, rows.filter((r) => r.job_id === j.id).map((s) => ({ id: s.id, importance: s.importance, mandatory: !!s.mandatory }))));
+  return out;
+}
+
 export async function loadJobReq(job: any): Promise<JobReq> {
   const skills = (await q.all("SELECT skill_id id, importance, mandatory FROM job_required_skills WHERE job_id=?", job.id)).map((s) => ({ id: s.id, importance: s.importance, mandatory: !!s.mandatory }));
+  return buildJobReq(job, skills);
+}
+function buildJobReq(job: any, skills: JobReq["skills"]): JobReq {
   let joiningInDays: number | null = null;
   if (job.joining_date) { const d = Math.ceil((Date.parse(job.joining_date) - Date.now()) / 86400000); joiningInDays = Number.isFinite(d) ? Math.max(0, d) : null; }
   return {
@@ -59,8 +94,9 @@ export async function rankTalentForJob(job: any, limit = 50) {
     WHERE u.status='active' AND u.privacy_discoverable=1 AND u.onboarded_talent=1 AND u.id<>?
     AND NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.blocker_id=? AND b.blocked_id=u.id) OR (b.blocker_id=u.id AND b.blocked_id=?))`, job.recruiter_id, job.recruiter_id, job.recruiter_id);
   const jr = await loadJobReq(job), graph = await loadGraph(), w = await getWeights();
+  const cands = await loadCandidates(rows.map((r) => r.id));
   const out = [];
-  for (const r of rows) { const c = await loadCandidate(r.id); if (c) out.push({ talentId: r.id, match: computeMatch(c, jr, graph, w) }); }
+  for (const r of rows) { const c = cands.get(r.id); if (c) out.push({ talentId: r.id, match: computeMatch(c, jr, graph, w) }); }
   return out.sort((a, b) => b.match.overall - a.match.overall).slice(0, limit);
 }
 
@@ -69,6 +105,7 @@ export async function rankJobsForTalent(talentId: number, jobs: any[]) {
   const c = await loadCandidate(talentId); if (!c) return [];
   const graph = await loadGraph(), w = await getWeights();
   const out: { job: any; match: MatchResult }[] = [];
-  for (const j of jobs) out.push({ job: j, match: computeMatch(c, await loadJobReq(j), graph, w) });
+  const reqs = await loadJobReqs(jobs);
+  for (const j of jobs) out.push({ job: j, match: computeMatch(c, reqs.get(j.id)!, graph, w) });
   return out.sort((a, b) => b.match.overall - a.match.overall);
 }

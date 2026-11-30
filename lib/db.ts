@@ -72,6 +72,7 @@ export function toPg(sql: string): { text: string; insertsWithId: boolean } {
   return r;
 }
 
+const SQL_LOG = !!process.env.PM_SQL_LOG; // PM_SQL_LOG=1 prints every query + timing (for profiling)
 const txStore = new AsyncLocalStorage<pg.PoolClient>();
 const initStore = new AsyncLocalStorage<boolean>(); // true while init()/seeding runs, so its own queries don't wait on init
 
@@ -89,7 +90,9 @@ function api(wait: boolean): Exec & { tx<T>(fn: () => Promise<T>): Promise<T> } 
     if (wait && !initStore.getStore()) await ready();
     const { text, insertsWithId } = toPg(sql);
     const target: pg.Pool | pg.PoolClient = txStore.getStore() ?? pool();
+    const t0 = SQL_LOG ? Date.now() : 0;
     const r = await target.query(text, p.map((v) => (v === undefined ? null : v)));
+    if (SQL_LOG) console.log(`[sql] ${Date.now() - t0}ms ${text.replace(/\s+/g, " ").slice(0, 90)}`);
     return { r, insertsWithId };
   };
   return {

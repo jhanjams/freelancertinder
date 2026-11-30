@@ -14,9 +14,11 @@ const dayStr = (offset: number) => new Date(Date.now() + offset * 86400000).toIS
 
 export async function ensureAdmin(db: Exec) {
   // Admin is provisioned ONLY here (never via sign-up): from ADMIN_EMAIL/ADMIN_PASSWORD, or — when demo seeding is on — a labelled DEMO admin.
-  const demo = process.env.SEED_DEMO !== "false";
+  const prod = process.env.NODE_ENV === "production";
+  const demo = process.env.SEED_DEMO !== "false" && !prod; // the public demo admin password must never exist on a live site
   const email = process.env.ADMIN_EMAIL || (demo ? DEMO_ADMIN.email : "");
   const pass = process.env.ADMIN_PASSWORD || (demo ? DEMO_ADMIN.password : "");
+  if (prod && process.env.ADMIN_EMAIL) await db.run("UPDATE users SET status='suspended' WHERE is_demo=1 AND id IN (SELECT user_id FROM user_roles WHERE role='admin')"); // retire the demo admin once a real one is configured
   if (!email || !pass) return;
   const isDemo = process.env.ADMIN_EMAIL ? 0 : 1;
   const u = await db.get("SELECT id FROM users WHERE email=?", email);

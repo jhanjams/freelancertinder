@@ -365,6 +365,7 @@ CREATE TABLE IF NOT EXISTS files (
   owner_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   kind TEXT NOT NULL CHECK (kind IN ('avatar','logo','resume','portfolio','certificate','verification')),
   original_name TEXT, mime TEXT, size INTEGER,
+  data BYTEA,  -- file bytes live in the database so uploads work on serverless hosts (Vercel has no persistent disk)
   created_at TEXT NOT NULL DEFAULT (to_char(now() at time zone 'utc','YYYY-MM-DD HH24:MI:SS'))
 );
 

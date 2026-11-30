@@ -8,12 +8,13 @@ import { ThemeToggle } from "./ThemeToggle";
 import { Button, Field, useToast, cn, Card } from "./ui";
 import { api, useFetch } from "@/lib/client";
 
-const DEMOS = [
+const ALL_DEMOS = [
   { label: "Job seeker", email: "talent@demo.pickme.app", pw: "Demo@1234", hint: "Ananya Rao · Graphic designer", next: "/talent" },
   { label: "Recruiter", email: "recruiter@demo.pickme.app", pw: "Demo@1234", hint: "Meenakshi · Sweet Crumbs Bakery", next: "/recruiter" },
   { label: "Both roles", email: "both@demo.pickme.app", pw: "Demo@1234", hint: "Aarav · talent + recruiter", next: "/talent" },
   { label: "Admin", email: "admin@pickme.app", pw: "Admin@12345", hint: "Demo admin (local dev only)", next: "/admin" },
 ];
+const DEMOS = ALL_DEMOS.filter((d) => process.env.NODE_ENV !== "production" || d.label !== "Admin"); // never advertise admin credentials on a live site
 function Frame({ title, subtitle, children }: { title: string; subtitle: string; children: React.ReactNode }) {
   return (
     <div className="grid min-h-dvh lg:grid-cols-2">

@@ -34,7 +34,7 @@ async function knowledge(user: SessionUser, mode: string, msg: string): Promise<
       const term = mt?.[1]?.trim();
       if (term) {
         const rows = await q.all(`SELECT u.id,u.name,p.headline,p.years_experience y,p.city FROM users u JOIN job_seeker_profiles p ON p.user_id=u.id JOIN user_skills us ON us.user_id=u.id JOIN skills s ON s.id=us.skill_id
-          WHERE u.status='active' AND u.privacy_discoverable=1 AND (s.name LIKE ? OR EXISTS (SELECT 1 FROM skill_aliases a WHERE a.skill_id=s.id AND a.alias LIKE ?)) GROUP BY u.id ORDER BY p.years_experience DESC LIMIT 4`, `%${term}%`, `%${term}%`);
+          WHERE u.status='active' AND u.privacy_discoverable=1 AND (s.name LIKE ? OR EXISTS (SELECT 1 FROM skill_aliases a WHERE a.skill_id=s.id AND a.alias LIKE ?)) GROUP BY u.id, u.name, p.headline, p.years_experience, p.city ORDER BY p.years_experience DESC LIMIT 4`, `%${term}%`, `%${term}%`);
         if (rows.length) return { reply: `I found ${rows.length} discoverable candidate${rows.length > 1 ? "s" : ""} listing “${term}”:\n` + rows.map((r) => `• ${r.name} — ${r.headline} (${r.y} yrs, ${r.city})`).join("\n") + "\n\nOpen Discover Talent, pick one of your openings and swipe to see full match breakdowns. Note that skills are self-reported and not independently verified.", actions: [A("Discover talent", "/recruiter/discover")] };
         return { reply: `I couldn't find discoverable candidates listing “${term}”. Try a related skill or broaden the location. You can also post a job — candidates who match will be notified.`, actions: [A("Discover talent", "/recruiter/discover"), A("Post a job", "/recruiter/post")] };
       }
