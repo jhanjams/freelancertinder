@@ -21,19 +21,7 @@ export async function getWeights(): Promise<Weights> {
   return DEFAULT_WEIGHTS;
 }
 
-export async function loadCandidate(userId: number): Promise<Candidate | null> {
-  const p = await q.get("SELECT * FROM job_seeker_profiles WHERE user_id=?", userId);
-  if (!p) return null;
-  const skillIds = (await q.all("SELECT skill_id FROM user_skills WHERE user_id=?", userId)).map((r) => r.skill_id);
-  const edu = (await q.all("SELECT qualification,field FROM education WHERE user_id=?", userId)).map((e) => `${e.qualification} ${e.field || ""}`);
-  const certs = (await q.all("SELECT name,issuer FROM certifications WHERE user_id=?", userId)).map((e) => `${e.name} ${e.issuer || ""}`);
-  const exps = await q.all("SELECT title,description FROM experience WHERE user_id=?", userId);
-  return {
-    skillIds, years: p.years_experience || 0, expectedAmount: p.expected_amount, expectedUnit: p.expected_unit, availability: p.availability,
-    workMode: p.work_mode, city: p.city, state: p.state, preferredLocations: String(p.preferred_locations || "").split(",").map((x: string) => x.trim()).filter(Boolean),
-    credentialTexts: [...edu, ...certs], experienceTitles: exps.map((e) => e.title), headline: p.headline,
-  };
-}
+export async function loadCandidate(userId: number): Promise<Candidate | null> { return (await loadCandidates([userId])).get(userId) ?? null; }
 
 /** Batched version of loadCandidate: 5 queries total no matter how many people (ranking used to cost ~10 queries per person). */
 export async function loadCandidates(userIds: number[]): Promise<Map<number, Candidate>> {
@@ -81,23 +69,41 @@ function buildJobReq(job: any, skills: JobReq["skills"]): JobReq {
 }
 
 export async function scoreCandidateForJob(cand: Candidate, job: any): Promise<MatchResult> {
-  return computeMatch(cand, await loadJobReq(job), await loadGraph(), await getWeights());
+  const [jr, graph, w] = await Promise.all([loadJobReq(job), loadGraph(), getWeights()]);
+  return computeMatch(cand, jr, graph, w);
 }
 export async function scoreFor(talentId: number, jobId: number): Promise<MatchResult | null> {
-  const cand = await loadCandidate(talentId); const job = await q.get("SELECT * FROM job_listings WHERE id=?", jobId);
+  const [cands, job] = await Promise.all([loadCandidates([talentId]), q.get("SELECT * FROM job_listings WHERE id=?", jobId)]);
+  const cand = cands.get(talentId);
   return cand && job ? await scoreCandidateForJob(cand, job) : null;
 }
 
+/** Rank talent for several jobs at once (eligible people + their data are loaded once and shared). Result is parallel to `jobs`. */
+export async function rankTalentForJobs(jobs: any[], limit = 50) {
+  if (!jobs.length) return [] as { talentId: number; match: MatchResult }[][];
+  const eligible = new Map<number, number[]>(); // recruiter id -> eligible talent ids
+  for (const rid of new Set(jobs.map((j) => j.recruiter_id as number))) {
+    const rows = await q.all(`SELECT u.id FROM users u JOIN user_roles r ON r.user_id=u.id AND r.role='talent' JOIN job_seeker_profiles p ON p.user_id=u.id
+      WHERE u.status='active' AND u.privacy_discoverable=1 AND u.onboarded_talent=1 AND u.id<>?
+      AND NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.blocker_id=? AND b.blocked_id=u.id) OR (b.blocker_id=u.id AND b.blocked_id=?))`, rid, rid, rid);
+    eligible.set(rid, rows.map((r) => r.id));
+  }
+  const [cands, reqs, graph, w] = await Promise.all([loadCandidates([...new Set([...eligible.values()].flat())]), loadJobReqs(jobs), loadGraph(), getWeights()]);
+  return jobs.map((job) => {
+    const jr = reqs.get(job.id)!; const out = [];
+    for (const id of eligible.get(job.recruiter_id) || []) { const c = cands.get(id); if (c) out.push({ talentId: id, match: computeMatch(c, jr, graph, w) }); }
+    return out.sort((a, b) => b.match.overall - a.match.overall).slice(0, limit);
+  });
+}
 /** Rank talent for a job. Excludes suspended users, undiscoverable profiles and blocked pairs. */
-export async function rankTalentForJob(job: any, limit = 50) {
-  const rows = await q.all(`SELECT u.id FROM users u JOIN user_roles r ON r.user_id=u.id AND r.role='talent' JOIN job_seeker_profiles p ON p.user_id=u.id
-    WHERE u.status='active' AND u.privacy_discoverable=1 AND u.onboarded_talent=1 AND u.id<>?
-    AND NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.blocker_id=? AND b.blocked_id=u.id) OR (b.blocker_id=u.id AND b.blocked_id=?))`, job.recruiter_id, job.recruiter_id, job.recruiter_id);
-  const jr = await loadJobReq(job), graph = await loadGraph(), w = await getWeights();
-  const cands = await loadCandidates(rows.map((r) => r.id));
-  const out = [];
-  for (const r of rows) { const c = cands.get(r.id); if (c) out.push({ talentId: r.id, match: computeMatch(c, jr, graph, w) }); }
-  return out.sort((a, b) => b.match.overall - a.match.overall).slice(0, limit);
+export async function rankTalentForJob(job: any, limit = 50) { return (await rankTalentForJobs([job], limit))[0]; }
+
+/** Score many (talent, job) pairs with a handful of queries. Result is parallel to `pairs`; null when the profile is missing. */
+export async function scorePairs(pairs: { talentId: number; job: any }[]): Promise<(MatchResult | null)[]> {
+  if (!pairs.length) return [];
+  const jobs = [...new Map(pairs.filter((p) => p.job).map((p) => [p.job.id, p.job])).values()];
+  const [cands, reqs, graph, w] = await Promise.all([loadCandidates([...new Set(pairs.map((p) => p.talentId))]), loadJobReqs(jobs), loadGraph(), getWeights()]);
+  return pairs.map((p) => { const c = cands.get(p.talentId), r = p.job && reqs.get(p.job.id); return c && r ? computeMatch(c, r, graph, w) : null; });
 }
 
 /** Rank active jobs for a talent. */

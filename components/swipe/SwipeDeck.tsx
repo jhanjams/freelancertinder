@@ -35,11 +35,15 @@ export function SwipeDeck<T extends { id: number }>({ items, renderCard, empty, 
   const [gone, setGone] = useState<number[]>([]); const [exitDir, setExitDir] = useState(1); const [busy, setBusy] = useState(false); const history = useRef<number[]>([]);
   const queue = items.filter((i) => !gone.includes(i.id)); const top = queue[0];
   const act = useCallback(async (dir: "left" | "right") => {
-    if (!top || busy || disabled) return; setBusy(true);
-    try {
-      if (dir === "left") { setExitDir(-1); setGone((g) => [...g, top.id]); history.current.push(top.id); await onLeft(top); }
-      else { const ok = await onRight(top); if (ok) { setExitDir(1); setGone((g) => [...g, top.id]); } }
-    } finally { setBusy(false); }
+    if (!top || busy || disabled) return;
+    if (dir === "left") { // pass: the card leaves instantly; the server is told in the background (no waiting, no locked buttons)
+      setExitDir(-1); setGone((g) => [...g, top.id]); history.current.push(top.id);
+      Promise.resolve(onLeft(top)).catch(() => {});
+      return;
+    }
+    setBusy(true);
+    try { const ok = await onRight(top); if (ok) { setExitDir(1); setGone((g) => [...g, top.id]); } }
+    finally { setBusy(false); }
   }, [top, busy, disabled, onLeft, onRight]);
   useEffect(() => {
     const h = (e: KeyboardEvent) => {

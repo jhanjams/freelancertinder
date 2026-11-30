@@ -6,8 +6,9 @@ import { getUser, requireUser } from "@/lib/auth";
 export const GET = route(async () => {
   const u = await getUser();
   if (!u) return { user: null };
-  const unread = (await q.get<{ c: number }>("SELECT COUNT(*) c FROM notifications WHERE user_id=? AND read=0", u.id))!.c;
-  const unreadMsgs = (await q.get<{ c: number }>(`SELECT COUNT(*) c FROM messages m JOIN conversations c ON c.id=m.conversation_id WHERE (c.talent_id=? OR c.recruiter_id=?) AND m.sender_id<>? AND m.read_at IS NULL AND m.is_system=0`, u.id, u.id, u.id))!.c;
+  const n = (await q.get<{ a: number; b: number }>(`SELECT (SELECT COUNT(*) FROM notifications WHERE user_id=? AND read=0) a,
+    (SELECT COUNT(*) FROM messages m JOIN conversations c ON c.id=m.conversation_id WHERE (c.talent_id=? OR c.recruiter_id=?) AND m.sender_id<>? AND m.read_at IS NULL AND m.is_system=0) b`, u.id, u.id, u.id, u.id))!;
+  const unread = n.a, unreadMsgs = n.b;
   return { user: { ...u, unread, unreadMsgs } };
 });
 // Activate the second capability on the same account (no second account needed).

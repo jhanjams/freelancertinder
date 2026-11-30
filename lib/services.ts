@@ -15,64 +15,114 @@ export const PROPOSAL_STATUS_LABEL: Record<string, string> = {
 export function jobSkills(jobId: number) {
   return q.all("SELECT s.id,s.name,r.importance,r.mandatory FROM job_required_skills r JOIN skills s ON s.id=r.skill_id WHERE r.job_id=? ORDER BY r.importance, s.name", jobId);
 }
+const ANYI = "= ANY(?::int[])";
+const groupBy = (rows: any[], key: string) => { const m = new Map<number, any[]>(); for (const r of rows) { const a = m.get(r[key]); if (a) a.push(r); else m.set(r[key], [r]); } return m; };
+
+/** Batched job cards: 4 queries total however many jobs (a card used to cost ~4 queries each). Order of `jobs` is preserved. */
+export async function jobCards(jobs: any[], matches?: Map<number, MatchResult | null>, viewerId?: number) {
+  if (!jobs.length) return [];
+  const jobIds = jobs.map((j) => j.id as number); const compIds = [...new Set(jobs.map((j) => j.company_id).filter(Boolean))] as number[];
+  const [comps, skills, saved, props] = await Promise.all([
+    compIds.length ? q.all(`SELECT id,name,logo_url,industry,is_individual,description,location,size FROM companies WHERE id ${ANYI}`, compIds) : [],
+    q.all(`SELECT r.job_id,s.id,s.name,r.importance,r.mandatory FROM job_required_skills r JOIN skills s ON s.id=r.skill_id WHERE r.job_id ${ANYI} ORDER BY r.importance, s.name`, jobIds),
+    viewerId ? q.all(`SELECT job_id FROM saved_jobs WHERE user_id=? AND job_id ${ANYI}`, viewerId, jobIds) : [],
+    viewerId ? q.all(`SELECT id,status,job_id FROM proposals WHERE talent_id=? AND job_id ${ANYI}`, viewerId, jobIds) : [],
+  ]);
+  const C = new Map(comps.map((c) => [c.id, c])), S = groupBy(skills, "job_id"), SV = new Set(saved.map((r) => r.job_id)), P = new Map(props.map((r) => [r.job_id, r]));
+  return jobs.map((j) => {
+    const comp = C.get(j.company_id);
+    const out: any = {
+      id: j.id, title: j.title, description: j.description, employmentType: j.employment_type, industry: j.industry,
+      occupation: j.occupation_text, minExperience: j.min_experience, educationReq: j.education_req, certificationsReq: j.certifications_req, languages: j.languages,
+      responsibilities: j.responsibilities, deliverables: j.deliverables,
+      budgetMin: j.budget_min, budgetMax: j.budget_max, payUnit: j.pay_unit, negotiable: !!j.negotiable, workMode: j.work_mode, city: j.city, state: j.state,
+      joiningDate: j.joining_date, deadline: j.deadline, workingHours: j.working_hours, urgent: !!j.urgent, status: j.status, createdAt: j.created_at, isDemo: !!j.is_demo,
+      recruiterId: j.recruiter_id, categoryId: j.category_id,
+      company: { name: comp?.name || "Independent client", logo: comp?.logo_url || null, industry: comp?.industry || null, individual: !!comp?.is_individual, description: comp?.description || null, location: comp?.location || null, size: comp?.size || null },
+      skills: (S.get(j.id) || []).map(({ id, name, importance, mandatory }) => ({ id, name, importance, mandatory })),
+    };
+    const m = matches?.get(j.id); if (m) out.match = m;
+    if (viewerId) { out.saved = SV.has(j.id); const p = P.get(j.id); out.proposal = p ? { id: p.id, status: p.status } : null; }
+    return out;
+  });
+}
 export async function jobCard(j: any, match?: MatchResult | null, viewerId?: number) {
-  const comp = await q.get("SELECT name,logo_url,industry,is_individual,description,location,size FROM companies WHERE id=?", j.company_id);
-  const out: any = {
-    id: j.id, title: j.title, description: j.description, employmentType: j.employment_type, industry: j.industry,
-    occupation: j.occupation_text, minExperience: j.min_experience, educationReq: j.education_req, certificationsReq: j.certifications_req, languages: j.languages,
-    responsibilities: j.responsibilities, deliverables: j.deliverables,
-    budgetMin: j.budget_min, budgetMax: j.budget_max, payUnit: j.pay_unit, negotiable: !!j.negotiable, workMode: j.work_mode, city: j.city, state: j.state,
-    joiningDate: j.joining_date, deadline: j.deadline, workingHours: j.working_hours, urgent: !!j.urgent, status: j.status, createdAt: j.created_at, isDemo: !!j.is_demo,
-    recruiterId: j.recruiter_id, categoryId: j.category_id,
-    company: { name: comp?.name || "Independent client", logo: comp?.logo_url || null, industry: comp?.industry || null, individual: !!comp?.is_individual, description: comp?.description || null, location: comp?.location || null, size: comp?.size || null },
-    skills: await jobSkills(j.id),
-  };
-  if (match) out.match = match;
-  if (viewerId) {
-    out.saved = !!await q.get("SELECT 1 FROM saved_jobs WHERE user_id=? AND job_id=?", viewerId, j.id);
-    const p = await q.get("SELECT id,status FROM proposals WHERE job_id=? AND talent_id=?", j.id, viewerId);
-    out.proposal = p ? { id: p.id, status: p.status } : null;
-  }
-  return out;
+  return (await jobCards([j], match ? new Map([[j.id, match]]) : undefined, viewerId))[0];
 }
 
-/** Talent card for recruiters. Contact details are withheld unless the talent consented AND a match exists. */
+/** Talent cards for recruiters, batched (~15 queries total instead of ~12 per card). Contact details are withheld unless the talent consented AND a match exists.
+ *  Each item may carry its own jobId (adds proposal / shortlisted / matched for that job). Result is parallel to `items`; null when the profile is missing. */
+export async function talentCards(items: { id: number; match?: MatchResult | null; jobId?: number }[], viewerId: number | null) {
+  if (!items.length) return [] as any[];
+  const uids = [...new Set(items.map((i) => i.id))]; const jobIds = [...new Set(items.map((i) => i.jobId).filter(Boolean))] as number[];
+  const [users, profs, skills, edu, certs, exps, port, ver, vmatch] = await Promise.all([
+    q.all(`SELECT * FROM users WHERE id ${ANYI}`, uids),
+    q.all(`SELECT * FROM job_seeker_profiles WHERE user_id ${ANYI}`, uids),
+    q.all(`SELECT us.user_id,s.id,s.name FROM user_skills us JOIN skills s ON s.id=us.skill_id WHERE us.user_id ${ANYI} ORDER BY s.name`, uids),
+    q.all(`SELECT user_id,qualification,institution,field,year FROM education WHERE user_id ${ANYI}`, uids),
+    q.all(`SELECT user_id,id,name,issuer,year FROM certifications WHERE user_id ${ANYI}`, uids),
+    q.all(`SELECT user_id,title,employer,start_year,end_year,description FROM experience WHERE user_id ${ANYI} ORDER BY start_year DESC`, uids),
+    q.all(`SELECT pf.user_id,i.id,i.title,i.description,i.kind,i.accent,i.link,i.file FROM portfolio_items i JOIN portfolios pf ON pf.id=i.portfolio_id WHERE pf.user_id ${ANYI} ORDER BY i.id DESC`, uids),
+    q.all(`SELECT user_id,kind FROM verification_requests WHERE status='approved' AND user_id ${ANYI}`, uids),
+    viewerId ? q.all(`SELECT DISTINCT talent_id FROM matches WHERE recruiter_id=? AND talent_id ${ANYI}`, viewerId, uids) : [],
+  ]);
+  const occIds = [...new Set(profs.map((p) => p.occupation_id).filter(Boolean))] as number[];
+  const [occs, props, shorts, jmatches] = await Promise.all([
+    occIds.length ? q.all(`SELECT id,name FROM occupations WHERE id ${ANYI}`, occIds) : [],
+    jobIds.length ? q.all(`SELECT * FROM proposals WHERE job_id ${ANYI} AND talent_id ${ANYI}`, jobIds, uids) : [],
+    jobIds.length ? q.all(`SELECT DISTINCT talent_id,job_id FROM shortlists WHERE kind='shortlist' AND job_id ${ANYI} AND talent_id ${ANYI}`, jobIds, uids) : [],
+    jobIds.length ? q.all(`SELECT talent_id,job_id FROM matches WHERE job_id ${ANYI} AND talent_id ${ANYI}`, jobIds, uids) : [],
+  ]);
+  const pouts = await proposalOuts(props);
+  const U = new Map(users.map((r) => [r.id, r])), P = new Map(profs.map((r) => [r.user_id, r])), SK = groupBy(skills, "user_id"), ED = groupBy(edu, "user_id"), CE = groupBy(certs, "user_id"),
+    EX = groupBy(exps, "user_id"), PO = groupBy(port, "user_id"), VE = groupBy(ver, "user_id"), VM = new Set(vmatch.map((r) => r.talent_id)), OC = new Map(occs.map((o) => [o.id, o.name])),
+    PR = new Map(pouts.map((p) => [`${p.jobId}:${p.talentId}`, p])), SH = new Set(shorts.map((r) => `${r.job_id}:${r.talent_id}`)), JM = new Set(jmatches.map((r) => `${r.job_id}:${r.talent_id}`));
+  return items.map((it) => {
+    const u = U.get(it.id), p = P.get(it.id); if (!u || !p) return null;
+    const kinds = (VE.get(it.id) || []).map((r) => String(r.kind).toLowerCase()); const matched = viewerId ? VM.has(it.id) : false;
+    const card: any = {
+      id: it.id, name: u.name, avatar: u.avatar_url, linkedin: u.linkedin_url || null, publicProfile: !!u.public_profile, headline: p.headline, about: p.about, city: p.city, state: p.state, country: p.country,
+      years: p.years_experience, languages: p.languages, employmentTypes: p.employment_types, expectedAmount: p.expected_amount, expectedUnit: p.expected_unit,
+      availability: p.availability, workMode: p.work_mode, isDemo: !!u.is_demo,
+      skills: (SK.get(it.id) || []).map(({ id, name }) => ({ id, name })),
+      education: (ED.get(it.id) || []).map(({ qualification, institution, field, year }) => ({ qualification, institution, field, year })),
+      certifications: (CE.get(it.id) || []).map(({ id, name, issuer, year }) => ({ id, name, issuer, year, verified: kinds.some((k) => k.includes(String(name).slice(0, 8).toLowerCase())) })),
+      experience: (EX.get(it.id) || []).map(({ title, employer, start_year, end_year, description }) => ({ title, employer, start_year, end_year, description })),
+      portfolio: (PO.get(it.id) || []).map(({ id, title, description, kind, accent, link, file }) => ({ id, title, description, kind, accent, link, file })),
+      verified: (VE.get(it.id) || []).map((r) => r.kind),
+      occupation: p.occupation_id ? OC.get(p.occupation_id) ?? null : null,
+      contactVisible: matched && !!(u.privacy_show_phone || u.privacy_show_email),
+      phone: matched && u.privacy_show_phone ? u.phone : null, email: matched && u.privacy_show_email ? u.email : null,
+      hasResume: !!p.resume_file, resumeFile: matched ? p.resume_file : null,
+    };
+    if (it.match) card.match = it.match;
+    if (it.jobId) { const k = `${it.jobId}:${it.id}`; card.proposal = PR.get(k) ?? null; card.shortlisted = SH.has(k); card.matched = JM.has(k); }
+    return card;
+  });
+}
 export async function talentCard(userId: number, viewerId: number | null, match?: MatchResult | null, jobId?: number) {
-  const u = await q.get("SELECT * FROM users WHERE id=?", userId); const p = await q.get("SELECT * FROM job_seeker_profiles WHERE user_id=?", userId);
-  if (!u || !p) return null;
-  const skills = await q.all("SELECT s.id,s.name FROM user_skills us JOIN skills s ON s.id=us.skill_id WHERE us.user_id=? ORDER BY s.name", userId);
-  const edu = await q.all("SELECT qualification,institution,field,year FROM education WHERE user_id=?", userId);
-  const certs = await Promise.all((await q.all("SELECT id,name,issuer,year FROM certifications WHERE user_id=?", userId)).map(async (c) => ({ ...c, verified: !!await q.get("SELECT 1 FROM verification_requests WHERE user_id=? AND status='approved' AND kind LIKE ?", userId, `%${c.name.slice(0, 8)}%`) })));
-  const exp = await q.all("SELECT title,employer,start_year,end_year,description FROM experience WHERE user_id=? ORDER BY start_year DESC", userId);
-  const portfolio = await q.all("SELECT i.id,i.title,i.description,i.kind,i.accent,i.link,i.file FROM portfolio_items i JOIN portfolios pf ON pf.id=i.portfolio_id WHERE pf.user_id=? ORDER BY i.id DESC", userId);
-  const verifiedKinds = (await q.all("SELECT kind FROM verification_requests WHERE user_id=? AND status='approved'", userId)).map((r) => r.kind);
-  const matched = viewerId ? !!await q.get("SELECT 1 FROM matches WHERE talent_id=? AND recruiter_id=?", userId, viewerId) : false;
-  const card: any = {
-    id: userId, name: u.name, avatar: u.avatar_url, linkedin: u.linkedin_url || null, publicProfile: !!u.public_profile, headline: p.headline, about: p.about, city: p.city, state: p.state, country: p.country,
-    years: p.years_experience, languages: p.languages, employmentTypes: p.employment_types, expectedAmount: p.expected_amount, expectedUnit: p.expected_unit,
-    availability: p.availability, workMode: p.work_mode, isDemo: !!u.is_demo, skills, education: edu, certifications: certs, experience: exp, portfolio, verified: verifiedKinds,
-    occupation: p.occupation_id ? (await q.get("SELECT name FROM occupations WHERE id=?", p.occupation_id))?.name : null,
-    contactVisible: matched && !!(u.privacy_show_phone || u.privacy_show_email),
-    phone: matched && u.privacy_show_phone ? u.phone : null, email: matched && u.privacy_show_email ? u.email : null,
-    hasResume: !!p.resume_file, resumeFile: matched ? p.resume_file : null,
-  };
-  if (match) card.match = match;
-  if (jobId) {
-    const pr = await q.get("SELECT * FROM proposals WHERE job_id=? AND talent_id=?", jobId, userId);
-    card.proposal = pr ? await proposalOut(pr) : null;
-    card.shortlisted = !!await q.get("SELECT 1 FROM shortlists WHERE talent_id=? AND job_id=? AND kind='shortlist'", userId, jobId);
-    card.matched = !!await q.get("SELECT 1 FROM matches WHERE talent_id=? AND job_id=?", userId, jobId);
-  }
-  return card;
+  return (await talentCards([{ id: userId, match, jobId }], viewerId))[0] ?? null;
 }
 
-export async function proposalOut(p: any) {
-  const skills = await q.all("SELECT s.id,s.name FROM proposal_skills ps JOIN skills s ON s.id=ps.skill_id WHERE ps.proposal_id=?", p.id);
-  const events = await q.all("SELECT status,note,created_at FROM proposal_events WHERE proposal_id=? ORDER BY id", p.id);
-  let attachments: any[] = [];
-  try { const ids = JSON.parse(p.attachments || "[]"); if (ids.length) attachments = await q.all(`SELECT id,title,kind,accent FROM portfolio_items WHERE id IN (${ids.map(() => "?").join(",")})`, ...ids); } catch {}
-  return { id: p.id, jobId: p.job_id, talentId: p.talent_id, intro: p.intro, contribution: p.contribution, amount: p.proposed_amount, unit: p.proposed_unit, timeline: p.timeline, status: p.status, statusLabel: PROPOSAL_STATUS_LABEL[p.status], matchScore: p.match_score, aiAssisted: !!p.ai_assisted, recruiterNote: p.recruiter_note, createdAt: p.created_at, updatedAt: p.updated_at, skills, events, attachments };
+/** Batched proposal output (skills, timeline events, attachments): 3 queries total. */
+export async function proposalOuts(ps: any[]) {
+  if (!ps.length) return [];
+  const pids = ps.map((p) => p.id as number); const attIds = new Set<number>(); const parsed = new Map<number, number[]>();
+  for (const p of ps) { try { const a = JSON.parse(p.attachments || "[]"); if (Array.isArray(a)) { const n = a.map(Number).filter(Number.isFinite); parsed.set(p.id, n); n.forEach((x) => attIds.add(x)); } } catch {} }
+  const [skills, events, atts] = await Promise.all([
+    q.all(`SELECT ps.proposal_id,s.id,s.name FROM proposal_skills ps JOIN skills s ON s.id=ps.skill_id WHERE ps.proposal_id ${ANYI}`, pids),
+    q.all(`SELECT proposal_id,status,note,created_at FROM proposal_events WHERE proposal_id ${ANYI} ORDER BY id`, pids),
+    attIds.size ? q.all(`SELECT id,title,kind,accent FROM portfolio_items WHERE id ${ANYI}`, [...attIds]) : [],
+  ]);
+  const S = groupBy(skills, "proposal_id"), E = groupBy(events, "proposal_id"), A = new Map(atts.map((a) => [a.id, a]));
+  return ps.map((p) => ({
+    id: p.id, jobId: p.job_id, talentId: p.talent_id, intro: p.intro, contribution: p.contribution, amount: p.proposed_amount, unit: p.proposed_unit, timeline: p.timeline, status: p.status, statusLabel: PROPOSAL_STATUS_LABEL[p.status], matchScore: p.match_score, aiAssisted: !!p.ai_assisted, recruiterNote: p.recruiter_note, createdAt: p.created_at, updatedAt: p.updated_at,
+    skills: (S.get(p.id) || []).map(({ id, name }) => ({ id, name })),
+    events: (E.get(p.id) || []).map(({ status, note, created_at }) => ({ status, note, created_at })),
+    attachments: (parsed.get(p.id) || []).map((id) => A.get(id)).filter(Boolean).map(({ id, title, kind, accent }: any) => ({ id, title, kind, accent })),
+  }));
 }
+export async function proposalOut(p: any) { return (await proposalOuts([p]))[0]; }
 
 // ---------- discovery ----------
 export async function discoverJobs(talentId: number, f: Record<string, any>) {
@@ -104,7 +154,7 @@ export async function discoverJobs(talentId: number, f: Record<string, any>) {
     const d = (j: any) => (j.work_mode === "remote" ? 1 : (j.city || "").toLowerCase() === (me?.city || "").toLowerCase() ? 0 : (j.state || "") === (me?.state || "") ? 2 : 3);
     ranked.sort((a, b) => d(a.job) - d(b.job) || b.match.overall - a.match.overall);
   }
-  return await Promise.all(ranked.map((r) => jobCard(r.job, r.match, talentId)));
+  return jobCards(ranked.map((r) => r.job), new Map(ranked.map((r) => [r.job.id, r.match] as [number, MatchResult])), talentId);
 }
 
 export async function discoverTalent(recruiterId: number, jobId: number, f: Record<string, any>) {
@@ -112,29 +162,45 @@ export async function discoverTalent(recruiterId: number, jobId: number, f: Reco
   if (!job) throw new HttpError(404, "Opening not found.");
   let ranked = await rankTalentForJob(job, 200);
   const list = (v: any) => String(v || "").split(",").map((x) => x.trim()).filter(Boolean);
-  if (f.skills) { const s = list(f.skills).map(Number); ranked = await filterAsync(ranked, async (r) => { const have = (await q.all("SELECT skill_id FROM user_skills WHERE user_id=?", r.talentId)).map((x) => x.skill_id); return s.some((x) => have.includes(x)); }); }
-  if (f.city) ranked = await filterAsync(ranked, async (r) => { const p = await q.get("SELECT city,state FROM job_seeker_profiles WHERE user_id=?", r.talentId); return `${p?.city} ${p?.state}`.toLowerCase().includes(String(f.city).toLowerCase()); });
-  if (f.minExp) ranked = await filterAsync(ranked, async (r) => ((await q.get("SELECT years_experience y FROM job_seeker_profiles WHERE user_id=?", r.talentId))?.y || 0) >= Number(f.minExp));
-  if (f.availability) ranked = await filterAsync(ranked, async (r) => (await q.get("SELECT availability a FROM job_seeker_profiles WHERE user_id=?", r.talentId))?.a === f.availability);
-  if (f.mode) { const m = list(f.mode); ranked = await filterAsync(ranked, async (r) => m.includes((await q.get("SELECT work_mode w FROM job_seeker_profiles WHERE user_id=?", r.talentId))?.w)); }
-  if (f.q) ranked = await filterAsync(ranked, async (r) => { const t = await talentCard(r.talentId, recruiterId); return t && `${t.name} ${t.headline} ${t.skills.map((s: any) => s.name).join(" ")} ${t.occupation}`.toLowerCase().includes(String(f.q).toLowerCase()); });
-  if (f.field) { // client's chosen field(s): tokens c:<category id> / o:<occupation id>
-    const toks = String(f.field).split(",").filter((t) => /^[co]:\d+$/.test(t));
-    const inField = (tid: number) => someAsync(toks, async (t) => {
-      const id = Number(t.slice(2)); const p = await q.get("SELECT occupation_id o FROM job_seeker_profiles WHERE user_id=?", tid);
-      if (t[0] === "o") return p?.o === id || !!await q.get("SELECT 1 FROM user_skills us JOIN occupation_skills os ON os.skill_id=us.skill_id WHERE us.user_id=? AND os.occupation_id=?", tid, id);
-      return (p?.o && await q.get("SELECT 1 FROM occupations WHERE id=? AND category_id=?", p.o, id)) || !!await q.get("SELECT 1 FROM user_skills us JOIN skills s ON s.id=us.skill_id WHERE us.user_id=? AND s.category_id=?", tid, id);
-    });
-    if (toks.length) ranked = await filterAsync(ranked, (r) => inField(r.talentId));
+  const tids = ranked.map((r) => r.talentId);
+  const toks = f.field ? String(f.field).split(",").filter((t) => /^[co]:\d+$/.test(t)) : [];
+  // Load everything the filters need once, then filter in memory (this used to run several queries per candidate).
+  const needProf = !!(f.city || f.minExp || f.availability || f.mode || f.sort === "exp" || toks.length);
+  const needSkills = !!(f.skills || toks.length);
+  const [profRows, skillRows, acted] = await Promise.all([
+    needProf && tids.length ? q.all(`SELECT user_id,city,state,years_experience,availability,work_mode,occupation_id FROM job_seeker_profiles WHERE user_id ${ANYI}`, tids) : [],
+    needSkills && tids.length ? q.all(`SELECT us.user_id,us.skill_id,s.category_id FROM user_skills us JOIN skills s ON s.id=us.skill_id WHERE us.user_id ${ANYI}`, tids) : [],
+    f.hideActed !== "0" ? q.all("SELECT talent_id FROM swipe_actions WHERE actor_id=? AND actor_side='recruiter' AND job_id=? AND action IN ('left','right')", recruiterId, jobId) : [],
+  ]);
+  const PF = new Map(profRows.map((r) => [r.user_id, r])), SK = groupBy(skillRows, "user_id");
+  if (f.skills) { const s = list(f.skills).map(Number); ranked = ranked.filter((r) => (SK.get(r.talentId) || []).some((x) => s.includes(x.skill_id))); }
+  if (f.city) ranked = ranked.filter((r) => { const p = PF.get(r.talentId); return `${p?.city} ${p?.state}`.toLowerCase().includes(String(f.city).toLowerCase()); });
+  if (f.minExp) ranked = ranked.filter((r) => (PF.get(r.talentId)?.years_experience || 0) >= Number(f.minExp));
+  if (f.availability) ranked = ranked.filter((r) => PF.get(r.talentId)?.availability === f.availability);
+  if (f.mode) { const m = list(f.mode); ranked = ranked.filter((r) => m.includes(PF.get(r.talentId)?.work_mode)); }
+  let cards: Map<number, any> | null = null;
+  if (f.q) { // free-text search needs names/skills: build the cards once and reuse them for the response
+    const all = await talentCards(ranked.map((r) => ({ id: r.talentId, match: r.match, jobId })), recruiterId);
+    cards = new Map(ranked.map((r, i) => [r.talentId, all[i]] as [number, any]));
+    ranked = ranked.filter((r) => { const t = cards!.get(r.talentId); return t && `${t.name} ${t.headline} ${t.skills.map((s: any) => s.name).join(" ")} ${t.occupation}`.toLowerCase().includes(String(f.q).toLowerCase()); });
   }
-  if (f.hideActed !== "0") ranked = await filterAsync(ranked, async (r) => !await q.get("SELECT 1 FROM swipe_actions WHERE actor_id=? AND actor_side='recruiter' AND job_id=? AND talent_id=? AND action IN ('left','right')", recruiterId, jobId, r.talentId));
-  const sort = f.sort || "match";
-  if (sort === "exp") {
-    const yrs = new Map<number, number>();
-    for (const r of ranked) yrs.set(r.talentId, (await q.get("SELECT years_experience y FROM job_seeker_profiles WHERE user_id=?", r.talentId))?.y || 0);
-    ranked.sort((a, b) => yrs.get(b.talentId)! - yrs.get(a.talentId)!);
+  if (toks.length) { // client's chosen field(s): tokens c:<category id> / o:<occupation id>
+    const occToks = toks.filter((t) => t[0] === "o").map((t) => Number(t.slice(2)));
+    const [occSkillRows, occRows] = await Promise.all([
+      occToks.length ? q.all(`SELECT occupation_id,skill_id FROM occupation_skills WHERE occupation_id ${ANYI}`, occToks) : [],
+      q.all(`SELECT id,category_id FROM occupations WHERE id ${ANYI}`, [...new Set(profRows.map((p) => p.occupation_id).filter(Boolean))]),
+    ]);
+    const OS = groupBy(occSkillRows, "occupation_id"), OCAT = new Map(occRows.map((o) => [o.id, o.category_id]));
+    ranked = ranked.filter((r) => toks.some((t) => {
+      const id = Number(t.slice(2)); const p = PF.get(r.talentId); const mine = SK.get(r.talentId) || [];
+      if (t[0] === "o") return p?.occupation_id === id || (OS.get(id) || []).some((os) => mine.some((m) => m.skill_id === os.skill_id));
+      return (p?.occupation_id && OCAT.get(p.occupation_id) === id) || mine.some((m) => m.category_id === id);
+    }));
   }
-  return (await Promise.all(ranked.map((r) => talentCard(r.talentId, recruiterId, r.match, jobId)))).filter(Boolean);
+  if (f.hideActed !== "0") { const done = new Set(acted.map((r) => r.talent_id)); ranked = ranked.filter((r) => !done.has(r.talentId)); }
+  if ((f.sort || "match") === "exp") ranked.sort((a, b) => (PF.get(b.talentId)?.years_experience || 0) - (PF.get(a.talentId)?.years_experience || 0));
+  if (cards) return ranked.map((r) => cards!.get(r.talentId)).filter(Boolean);
+  return (await talentCards(ranked.map((r) => ({ id: r.talentId, match: r.match, jobId })), recruiterId)).filter(Boolean);
 }
 
 // ---------- matches / conversations ----------
@@ -145,8 +211,10 @@ export async function ensureConversation(jobId: number, talentId: number, recrui
 }
 async function systemMessage(convId: number, senderId: number, text: string) { await q.run("INSERT INTO messages(conversation_id,sender_id,body,is_system) VALUES (?,?,?,1)", convId, senderId, text); }
 async function setProposalStatus(pid: number, status: string, actor: number, note?: string) {
-  await q.run("UPDATE proposals SET status=?, updated_at=datetime('now') WHERE id=?", status, pid);
-  await q.run("INSERT INTO proposal_events(proposal_id,status,note,actor_id) VALUES (?,?,?,?)", pid, status, note ?? null, actor);
+  await Promise.all([
+    q.run("UPDATE proposals SET status=?, updated_at=datetime('now') WHERE id=?", status, pid),
+    q.run("INSERT INTO proposal_events(proposal_id,status,note,actor_id) VALUES (?,?,?,?)", pid, status, note ?? null, actor),
+  ]);
 }
 
 /** Mutual match = talent submitted a (live) proposal AND the recruiter expressed interest, for the SAME job. Created once. */
@@ -155,11 +223,13 @@ export async function tryCreateMatch(jobId: number, talentId: number): Promise<{
   return r.matched ? { ...r, conversationId: (await q.get("SELECT id FROM conversations WHERE job_id=? AND talent_id=?", jobId, talentId))?.id } : r;
 }
 async function tryCreateMatchInner(jobId: number, talentId: number): Promise<{ matched: boolean; created: boolean; matchId?: number }> {
-  const job = await q.get("SELECT * FROM job_listings WHERE id=?", jobId);
+  const [job, prop, interest, existing] = await Promise.all([
+    q.get("SELECT * FROM job_listings WHERE id=?", jobId),
+    q.get("SELECT * FROM proposals WHERE job_id=? AND talent_id=? AND status NOT IN ('withdrawn','rejected')", jobId, talentId),
+    q.get("SELECT 1 x FROM swipe_actions WHERE actor_id=(SELECT recruiter_id FROM job_listings WHERE id=?) AND actor_side='recruiter' AND job_id=? AND talent_id=? AND action='right'", jobId, jobId, talentId),
+    q.get("SELECT id FROM matches WHERE job_id=? AND talent_id=?", jobId, talentId),
+  ]);
   if (!job) return { matched: false, created: false };
-  const prop = await q.get("SELECT * FROM proposals WHERE job_id=? AND talent_id=? AND status NOT IN ('withdrawn','rejected')", jobId, talentId);
-  const interest = await q.get("SELECT 1 x FROM swipe_actions WHERE actor_id=? AND actor_side='recruiter' AND job_id=? AND talent_id=? AND action='right'", job.recruiter_id, jobId, talentId);
-  const existing = await q.get("SELECT id FROM matches WHERE job_id=? AND talent_id=?", jobId, talentId);
   if (existing) return { matched: true, created: false, matchId: existing.id };
   if (!prop || !interest) return { matched: false, created: false };
   const m = await scoreFor(talentId, jobId);
@@ -178,31 +248,50 @@ async function tryCreateMatchInner(jobId: number, talentId: number): Promise<{ m
 
 // ---------- proposals ----------
 export async function submitProposal(talentId: number, d: { jobId: number; intro: string; contribution?: string; amount?: number | null; unit?: string; timeline?: string; skillIds?: number[]; attachments?: number[]; aiAssisted?: boolean }) {
-  const job = await q.get("SELECT * FROM job_listings WHERE id=?", d.jobId);
+  // All the independent checks + the match score run at the same time (this used to be ~30 sequential queries).
+  const [job, hasProfile, blocked, prior, ms, ownAtt, tuser] = await Promise.all([
+    q.get("SELECT * FROM job_listings WHERE id=?", d.jobId),
+    q.get("SELECT 1 FROM job_seeker_profiles WHERE user_id=?", talentId),
+    q.get("SELECT 1 FROM blocks b JOIN job_listings j ON j.id=? WHERE b.blocker_id=j.recruiter_id AND b.blocked_id=?", d.jobId, talentId),
+    q.get("SELECT * FROM proposals WHERE job_id=? AND talent_id=?", d.jobId, talentId),
+    scoreFor(talentId, d.jobId),
+    d.attachments?.length ? q.all("SELECT i.id FROM portfolio_items i JOIN portfolios p ON p.id=i.portfolio_id WHERE i.id = ANY(?::int[]) AND p.user_id=?", d.attachments, talentId) : Promise.resolve([] as any[]),
+    q.get("SELECT name FROM users WHERE id=?", talentId),
+  ]);
   if (!job || job.status !== "active") throw new HttpError(404, "This opportunity is no longer accepting proposals.");
   if (job.recruiter_id === talentId) throw new HttpError(400, "You can't apply to your own listing.");
-  if (!await q.get("SELECT 1 FROM job_seeker_profiles WHERE user_id=?", talentId)) throw new HttpError(400, "Complete your talent profile first.");
-  if (await q.get("SELECT 1 FROM blocks WHERE blocker_id=? AND blocked_id=?", job.recruiter_id, talentId)) throw new HttpError(403, "You can't apply to this listing.");
-  const prior = await q.get("SELECT * FROM proposals WHERE job_id=? AND talent_id=?", d.jobId, talentId);
+  if (!hasProfile) throw new HttpError(400, "Complete your talent profile first.");
+  if (blocked) throw new HttpError(403, "You can't apply to this listing.");
   if (prior && prior.status !== "withdrawn") throw new HttpError(409, "You've already submitted a proposal for this opportunity.");
-  const ms = await scoreFor(talentId, d.jobId);
-  const myAtt = await filterAsync(d.attachments || [], (id) => q.get("SELECT 1 FROM portfolio_items i JOIN portfolios p ON p.id=i.portfolio_id WHERE i.id=? AND p.user_id=?", id, talentId));
-  const pid = await q.tx(async () => {
-    let id: number;
-    if (prior) { // re-submit after withdrawal
-      id = prior.id;
+  const mine = new Set(ownAtt.map((r) => r.id)); const myAtt = (d.attachments || []).filter((id) => mine.has(id));
+  const skillIds = [...new Set(d.skillIds || [])];
+  let pid: number;
+  if (prior) { // re-submit after withdrawal (rare): keep the simple transactional path
+    pid = await q.tx(async () => {
+      const id = prior.id;
       await q.run("UPDATE proposals SET intro=?,contribution=?,proposed_amount=?,proposed_unit=?,timeline=?,attachments=?,ai_assisted=?,match_score=?,status='submitted',updated_at=datetime('now') WHERE id=?", d.intro, d.contribution ?? null, d.amount ?? null, d.unit ?? "project", d.timeline ?? null, JSON.stringify(myAtt), d.aiAssisted ? 1 : 0, ms?.overall ?? null, id);
       await q.run("DELETE FROM proposal_skills WHERE proposal_id=?", id);
-    } else id = (await q.run("INSERT INTO proposals(job_id,talent_id,intro,contribution,proposed_amount,proposed_unit,timeline,attachments,ai_assisted,match_score) VALUES (?,?,?,?,?,?,?,?,?,?)", d.jobId, talentId, d.intro, d.contribution ?? null, d.amount ?? null, d.unit ?? "project", d.timeline ?? null, JSON.stringify(myAtt), d.aiAssisted ? 1 : 0, ms?.overall ?? null)).lastInsertRowid;
-    for (const sid of d.skillIds || []) await q.run("INSERT OR IGNORE INTO proposal_skills VALUES (?,?)", id, sid);
-    await q.run("INSERT INTO swipe_actions(actor_id,actor_side,job_id,talent_id,action) VALUES (?,?,?,?,?)", talentId, "talent", d.jobId, talentId, "right");
-    await q.run("INSERT INTO proposal_events(proposal_id,status,actor_id) VALUES (?,?,?)", id, "submitted", talentId);
-    return id;
-  });
-  const tname = (await q.get("SELECT name FROM users WHERE id=?", talentId))?.name;
-  await notify(job.recruiter_id, "proposal", "New proposal received", `${tname} applied to “${job.title}” (${ms?.overall ?? "—"}% match).`, "/recruiter/applications");
-  await activity(talentId, "proposal");
-  const m = await tryCreateMatch(d.jobId, talentId); // recruiter may already have expressed interest
+      for (const sid of skillIds) await q.run("INSERT OR IGNORE INTO proposal_skills VALUES (?,?)", id, sid);
+      await q.run("INSERT INTO swipe_actions(actor_id,actor_side,job_id,talent_id,action) VALUES (?,?,?,?,?)", talentId, "talent", d.jobId, talentId, "right");
+      await q.run("INSERT INTO proposal_events(proposal_id,status,actor_id) VALUES (?,?,?)", id, "submitted", talentId);
+      return id;
+    });
+  } else { // new proposal: ONE atomic statement (proposal + skills + swipe + timeline event)
+    const row = await q.get<{ id: number }>(`WITH p AS (INSERT INTO proposals(job_id,talent_id,intro,contribution,proposed_amount,proposed_unit,timeline,attachments,ai_assisted,match_score) VALUES (?,?,?,?,?,?,?,?,?,?) RETURNING id),
+      s AS (INSERT INTO proposal_skills(proposal_id,skill_id) SELECT p.id, x FROM p, unnest(?::int[]) x ON CONFLICT DO NOTHING),
+      w AS (INSERT INTO swipe_actions(actor_id,actor_side,job_id,talent_id,action) VALUES (?,?,?,?,?)),
+      e AS (INSERT INTO proposal_events(proposal_id,status,actor_id) SELECT p.id, 'submitted', ?::int FROM p)
+      SELECT id FROM p`,
+      d.jobId, talentId, d.intro, d.contribution ?? null, d.amount ?? null, d.unit ?? "project", d.timeline ?? null, JSON.stringify(myAtt), d.aiAssisted ? 1 : 0, ms?.overall ?? null,
+      skillIds, talentId, "talent", d.jobId, talentId, "right", talentId);
+    pid = row!.id;
+  }
+  // Notify + log + check for a mutual match at the same time (no waiting on each other).
+  const [m] = await Promise.all([
+    tryCreateMatch(d.jobId, talentId), // recruiter may already have expressed interest
+    notify(job.recruiter_id, "proposal", "New proposal received", `${tuser?.name} applied to “${job.title}” (${ms?.overall ?? "—"}% match).`, "/recruiter/applications"),
+    activity(talentId, "proposal"),
+  ]);
   return { proposalId: pid, matched: m.matched && m.created, matchId: m.matchId, conversationId: m.conversationId, matchScore: ms?.overall ?? null };
 }
 
@@ -225,20 +314,26 @@ export async function talentProposalAction(talentId: number, proposalId: number,
 // ---------- recruiter actions ----------
 export type RecruiterAction = "interest" | "shortlist" | "unshortlist" | "request_info" | "interview" | "pass" | "review" | "save" | "hire";
 export async function recruiterAction(recruiterId: number, d: { jobId: number; talentId: number; action: RecruiterAction; note?: string; when?: string; mode?: string; message?: string }) {
-  const job = await q.get("SELECT * FROM job_listings WHERE id=? AND recruiter_id=?", d.jobId, recruiterId);
+  const [job, talent, prop] = await Promise.all([
+    q.get("SELECT j.*, c.name AS company_name FROM job_listings j LEFT JOIN companies c ON c.id=j.company_id WHERE j.id=? AND j.recruiter_id=?", d.jobId, recruiterId),
+    q.get("SELECT u.id,u.name,u.status FROM users u WHERE u.id=?", d.talentId),
+    q.get("SELECT * FROM proposals WHERE job_id=? AND talent_id=?", d.jobId, d.talentId),
+  ]);
   if (!job) throw new HttpError(404, "Opening not found or not yours.");
-  const talent = await q.get("SELECT u.id,u.name,u.status FROM users u WHERE u.id=?", d.talentId);
   if (!talent || talent.status !== "active") throw new HttpError(404, "Candidate not found.");
-  const prop = await q.get("SELECT * FROM proposals WHERE job_id=? AND talent_id=?", d.jobId, d.talentId);
-  const comp = (await q.get("SELECT name FROM companies WHERE id=?", job.company_id))?.name || "A client";
+  const comp = job.company_name || "A client";
   const swipe = (action: string) => q.run("INSERT INTO swipe_actions(actor_id,actor_side,job_id,talent_id,action) VALUES (?,?,?,?,?)", recruiterId, "recruiter", d.jobId, d.talentId, action);
   const out: any = { ok: true, action: d.action };
   const interest = async () => {
-    const had = await q.get("SELECT 1 x FROM swipe_actions WHERE actor_id=? AND actor_side='recruiter' AND job_id=? AND talent_id=? AND action='right'", recruiterId, d.jobId, d.talentId);
-    await swipe("right");
-    if (!had) await notify(d.talentId, "interest", "A recruiter is interested", `${comp} expressed interest in you for “${job.title}”.${prop ? "" : " Submit a proposal to match."}`, prop ? "/talent/applications" : "/talent/discover");
-    const fresh = await q.get("SELECT * FROM proposals WHERE job_id=? AND talent_id=?", d.jobId, d.talentId);
-    if (fresh && fresh.status === "submitted") await setProposalStatus(fresh.id, "under_review", recruiterId, "Recruiter expressed interest");
+    const [had, fresh] = await Promise.all([
+      q.get("SELECT 1 x FROM swipe_actions WHERE actor_id=? AND actor_side='recruiter' AND job_id=? AND talent_id=? AND action='right'", recruiterId, d.jobId, d.talentId),
+      q.get("SELECT * FROM proposals WHERE job_id=? AND talent_id=?", d.jobId, d.talentId),
+    ]);
+    await Promise.all([
+      swipe("right"),
+      !had ? notify(d.talentId, "interest", "A recruiter is interested", `${comp} expressed interest in you for “${job.title}”.${prop ? "" : " Submit a proposal to match."}`, prop ? "/talent/applications" : "/talent/discover") : null,
+      fresh && fresh.status === "submitted" ? setProposalStatus(fresh.id, "under_review", recruiterId, "Recruiter expressed interest") : null,
+    ]);
     const m = await tryCreateMatch(d.jobId, d.talentId); out.matched = m.matched && m.created; out.alreadyMatched = m.matched && !m.created; out.matchId = m.matchId; out.conversationId = m.conversationId;
   };
   switch (d.action) {

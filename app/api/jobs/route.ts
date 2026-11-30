@@ -2,7 +2,7 @@ import { q } from "@/lib/db";
 import { route, body } from "@/lib/http";
 import { requireRole } from "@/lib/auth";
 import { jobSchema, saveJob } from "@/lib/jobs";
-import { jobCard } from "@/lib/services";
+import { jobCards } from "@/lib/services";
 import { rankTalentForJob } from "@/lib/match-data";
 import { notify } from "@/lib/notify";
 
@@ -10,7 +10,16 @@ export const GET = route(async (req) => {
   const u = await requireRole("recruiter");
   const status = req.nextUrl.searchParams.get("status");
   const jobs = await q.all(`SELECT * FROM job_listings WHERE recruiter_id=? AND status<>'removed' ${status ? "AND status=?" : ""} ORDER BY created_at DESC`, ...(status ? [u.id, status] : [u.id]));
-  return { jobs: await Promise.all(jobs.map(async (j) => ({ ...await jobCard(j), proposals: (await q.get("SELECT COUNT(*) c FROM proposals WHERE job_id=? AND status<>'withdrawn'", j.id))!.c, matches: (await q.get("SELECT COUNT(*) c FROM matches WHERE job_id=?", j.id))!.c, shortlisted: (await q.get("SELECT COUNT(*) c FROM shortlists WHERE job_id=? AND kind='shortlist'", j.id))!.c }))) };
+  const ids = jobs.map((j) => j.id);
+  const [cards, props, mats, shorts] = await Promise.all([
+    jobCards(jobs),
+    ids.length ? q.all("SELECT job_id, COUNT(*) c FROM proposals WHERE status<>'withdrawn' AND job_id = ANY(?::int[]) GROUP BY job_id", ids) : [],
+    ids.length ? q.all("SELECT job_id, COUNT(*) c FROM matches WHERE job_id = ANY(?::int[]) GROUP BY job_id", ids) : [],
+    ids.length ? q.all("SELECT job_id, COUNT(*) c FROM shortlists WHERE kind='shortlist' AND job_id = ANY(?::int[]) GROUP BY job_id", ids) : [],
+  ]);
+  const cnt = (rows: any[]) => new Map(rows.map((r) => [r.job_id, r.c as number]));
+  const P = cnt(props), M = cnt(mats), S = cnt(shorts);
+  return { jobs: cards.map((c) => ({ ...c, proposals: P.get(c.id) || 0, matches: M.get(c.id) || 0, shortlisted: S.get(c.id) || 0 })) };
 });
 export const POST = route(async (req) => {
   const u = await requireRole("recruiter");

@@ -32,14 +32,18 @@ const schema = z.object({
 
 export const GET = route(async () => {
   const u = await requireUser();
-  const p = await q.get("SELECT * FROM job_seeker_profiles WHERE user_id=?", u.id);
-  const card = p ? await talentCard(u.id, null) : null;
+  const [p, card, linkedin, skills, experience, education, certifications, completion] = await Promise.all([
+    q.get("SELECT * FROM job_seeker_profiles WHERE user_id=?", u.id),
+    talentCard(u.id, null),
+    q.get("SELECT linkedin_url l FROM users WHERE id=?", u.id),
+    q.all("SELECT s.id,s.name FROM user_skills us JOIN skills s ON s.id=us.skill_id WHERE us.user_id=?", u.id),
+    q.all("SELECT * FROM experience WHERE user_id=? ORDER BY start_year DESC", u.id), q.all("SELECT * FROM education WHERE user_id=?", u.id),
+    q.all("SELECT * FROM certifications WHERE user_id=?", u.id), talentCompletion(u.id),
+  ]);
+  const occupation = p?.occupation_id ? await q.get("SELECT id,name FROM occupations WHERE id=?", p.occupation_id) : null;
   return {
-    profile: p ? { ...p, name: u.name, phone: u.phone, email: u.email, avatar: u.avatar_url, linkedin_url: (await q.get("SELECT linkedin_url l FROM users WHERE id=?", u.id))?.l ?? "" } : null, card,
-    skills: await q.all("SELECT s.id,s.name FROM user_skills us JOIN skills s ON s.id=us.skill_id WHERE us.user_id=?", u.id),
-    experience: await q.all("SELECT * FROM experience WHERE user_id=? ORDER BY start_year DESC", u.id), education: await q.all("SELECT * FROM education WHERE user_id=?", u.id),
-    certifications: await q.all("SELECT * FROM certifications WHERE user_id=?", u.id), completion: await talentCompletion(u.id),
-    occupation: p?.occupation_id ? await q.get("SELECT id,name FROM occupations WHERE id=?", p.occupation_id) : null,
+    profile: p ? { ...p, name: u.name, phone: u.phone, email: u.email, avatar: u.avatar_url, linkedin_url: linkedin?.l ?? "" } : null, card: p ? card : null,
+    skills, experience, education, certifications, completion, occupation,
   };
 });
 export const PUT = route(async (req) => {
