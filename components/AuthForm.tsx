@@ -31,12 +31,17 @@ function Frame({ title, subtitle, children }: { title: string; subtitle: string;
     </div>
   );
 }
+const GoogleIcon = () => <svg viewBox="0 0 48 48" className="h-5 w-5" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.8 2.4 30.3 0 24 0 14.6 0 6.5 5.4 2.6 13.2l7.9 6.1C12.4 13.6 17.7 9.5 24 9.5z" /><path fill="#4285F4" d="M46.5 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.7c-.6 3-2.3 5.5-4.8 7.2l7.5 5.8c4.4-4.1 7.1-10.1 7.1-17.5z" /><path fill="#FBBC05" d="M10.5 28.7A14.5 14.5 0 0 1 9.5 24c0-1.6.3-3.2.8-4.7l-7.9-6.1A24 24 0 0 0 0 24c0 3.9.9 7.5 2.6 10.8l7.9-6.1z" /><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.5-5.8c-2.1 1.4-4.9 2.3-8.4 2.3-6.3 0-11.6-4.1-13.5-9.8l-7.9 6.1C6.5 42.6 14.6 48 24 48z" /></svg>;
 function LinkedInButton({ role }: { role?: string }) {
   const { data } = useFetch<any>("/api/auth/providers"); const sp = useSearchParams(); const err = sp.get("error");
+  const btn = "mb-3 flex h-12 w-full items-center justify-center gap-2 rounded-xl border border-line bg-surface font-semibold transition hover:border-gold hover:bg-gold/10";
   return (
     <>
       {err && <p role="alert" className="mb-3 rounded-lg bg-rose-500/10 px-3 py-2 text-sm font-medium text-rose-700 dark:text-rose-300">{err}</p>}
-      {data?.linkedin && <><a href={`/api/auth/linkedin${role ? `?role=${role}` : ""}`} className="mb-4 flex h-12 w-full items-center justify-center gap-2 rounded-xl border border-line bg-surface font-semibold transition hover:border-gold hover:bg-gold/10"><Linkedin className="h-5 w-5 text-[#0A66C2]" />Continue with LinkedIn</a><div className="mb-4 flex items-center gap-3 text-xs text-sub"><span className="h-px flex-1 bg-line" />or<span className="h-px flex-1 bg-line" /></div></>}
+      {(data?.google || data?.linkedin) && <>
+        {data?.google && <a href={`/api/auth/google${role ? `?role=${role}` : ""}`} className={btn}><GoogleIcon />Continue with Google</a>}
+        {data?.linkedin && <a href={`/api/auth/linkedin${role ? `?role=${role}` : ""}`} className={btn}><Linkedin className="h-5 w-5 text-[#0A66C2]" />Continue with LinkedIn</a>}
+        <div className="mb-4 mt-1 flex items-center gap-3 text-xs text-sub"><span className="h-px flex-1 bg-line" />or use email<span className="h-px flex-1 bg-line" /></div></>}
     </>
   );
 }

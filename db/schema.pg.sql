@@ -23,6 +23,7 @@ CREATE TABLE IF NOT EXISTS users (
   privacy_discoverable INTEGER NOT NULL DEFAULT 1,
   last_login_at TEXT,
   linkedin_url TEXT, linkedin_sub TEXT, public_profile INTEGER NOT NULL DEFAULT 0,
+  auth_id UUID UNIQUE REFERENCES auth.users(id) ON DELETE SET NULL, auth_provider TEXT NOT NULL DEFAULT 'password',
   created_at TEXT NOT NULL DEFAULT (to_char(now() at time zone 'utc','YYYY-MM-DD HH24:MI:SS'))
 );
 CREATE TABLE IF NOT EXISTS user_roles (

@@ -46,6 +46,7 @@ export function toPg(sql: string): { text: string; insertsWithId: boolean } {
   s = s.replace(/datetime\(\s*'now'\s*,\s*\?\s*\)/gi, () => nowExpr(`(?)::interval`));
   s = s.replace(/datetime\(\s*'now'\s*\)/gi, () => nowExpr());
   s = s.replace(/\bdate\(\s*'now'\s*,\s*\?\s*\)/gi, () => `to_char((now() + (?)::interval) at time zone 'utc', 'YYYY-MM-DD')`);
+  s = s.replace(/\bdate\(\s*'now'\s*,\s*'([^']+)'\s*\)/gi, (_m, mod) => `to_char((now() + interval '${mod}') at time zone 'utc', 'YYYY-MM-DD')`);
   s = s.replace(/\bdate\(\s*'now'\s*\)/gi, () => `to_char(now() at time zone 'utc', 'YYYY-MM-DD')`);
   s = s.replace(/\bgroup_concat\(\s*([^(),]+?)\s*,\s*('[^']*')\s*\)/gi, "string_agg(($1)::text, $2)");
   s = s.replace(/\bgroup_concat\(\s*([^(),]+?)\s*\)/gi, "string_agg(($1)::text, ',')");
