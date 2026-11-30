@@ -79,7 +79,7 @@ const initStore = new AsyncLocalStorage<boolean>(); // true while init()/seeding
 function pool(): pg.Pool {
   if (!g.__pickme_pool) {
     if (!process.env.DATABASE_URL) throw new Error("DATABASE_URL is not set (see .env.example).");
-    g.__pickme_pool = new pg.Pool({ connectionString: process.env.DATABASE_URL, ssl: { rejectUnauthorized: false }, max: 8, idleTimeoutMillis: 120000, keepAlive: true });
+    g.__pickme_pool = new pg.Pool({ connectionString: process.env.DATABASE_URL, ssl: { rejectUnauthorized: false }, max: process.env.VERCEL ? 3 : 8, idleTimeoutMillis: process.env.VERCEL ? 20000 : 120000, keepAlive: true });
     g.__pickme_pool.on("error", (e: Error) => console.error("[pg pool]", e.message));
   }
   return g.__pickme_pool;
